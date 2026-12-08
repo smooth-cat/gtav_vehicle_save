@@ -60,6 +60,7 @@ void scriptMainEntry() {
         (int)g_store.lists().size(), g_store.activeListId(), (int)g_store.entries().size());
 
     DWORD lastCleanup = 0, lastSync = 0;
+    Vehicle prevVeh = 0;
 
     while (true) {
         WAIT(0);
@@ -84,6 +85,13 @@ void scriptMainEntry() {
                 }
             }
         }
+        // 离开载具时落盘"最后已知位置"
+        if (prevVeh && !veh) {
+            int pid = g_service.identify(prevVeh);
+            if (pid && g_store.findById(pid))
+                g_service.updateLastSeen(g_store, prevVeh, pid, true);
+        }
+        prevVeh = veh;
         updateMinimapName(veh);
     }
 }

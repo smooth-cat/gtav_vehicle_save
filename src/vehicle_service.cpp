@@ -265,6 +265,13 @@ bool VehicleService::summon(VehicleStore& store, int entryId, std::string& err) 
         if (!ok) vlog::line("summon: DELETE_VEHICLE crashed (skipped) — 本次召唤未保证唯一性");
         m_entityToEntry.erase((int)old);
         m_entryToEntity.erase(entryId);
+    } else {
+        // 会话映射里没有（跨会话遗留/存档带出）：按"最后已知位置"定向查找
+        vlog::line("summon [2/8] no session map, try findAndRemoveOld");
+        if (findAndRemoveOld(store, entryId))
+            vlog::line("summon [2/8] old vehicle found and removed");
+        else
+            vlog::line("summon [2/8] old vehicle not found (可能不存在或太远)");
     }
 
     Hash model = entry->snap.modelHash;
@@ -356,6 +363,13 @@ bool VehicleService::syncIfChanged(VehicleStore& store, Vehicle veh, int entryId
     for (auto& e : store.entries()) if (e.id == entryId) { entry = &e; break; }
     if (!entry) return false;
 
+    // 最后已知位置：随 1Hz 同步更新（内存），落盘交给 flush 时机
+    {
+        Vector3 p = nat::GET_ENTITY_COORDS(veh, FALSE);
+        entry->lastX = p.x; entry->lastY = p.y; entry->lastZ = p.z;
+        entry->lastValid = true;
+    }
+
     VehicleSnapshot cur;
     if (!capture(veh, cur)) return false;
     if (cur == entry->snap) return false;
@@ -363,4 +377,73 @@ bool VehicleService::syncIfChanged(VehicleStore& store, Vehicle veh, int entryId
     entry->snap = cur;
     store.flushActive();
     return true;
+}
+
+void VehicleService::updateLastSeen(VehicleStore& store, Vehicle veh, int entryId, bool flush) {
+    if (!veh || !nat::DOES_ENTITY_EXIST(veh)) return;
+    Vector3 p = nat::GET_ENTITY_COORDS(veh, FALSE);
+    store.setLastPos(entryId, p.x, p.y, p.z, flush);
+}
+
+// 定向查找并移除旧载具（Decor 或车牌匹配才删）
+bool VehicleService::findAndRemoveOld(VehicleStore& store, int entryId) {
+    const VehicleStore::Entry* entry = store.findById(entryId);
+    if (!entry) return false;
+
+    Ped ped = currentPlayerPed();
+    Vector3 playerPos{};
+    if (ped) playerPos = nat::GET_ENTITY_COORDS(ped, FALSE);
+
+    // 搜索锚点：最后已知位置 + 玩家当前位置；半径逐级扩大
+    float ax[2] = { entry->lastX, playerPos.x };
+    float ay[2] = { entry->lastY, playerPos.y };
+    float az[2] = { entry->lastZ, playerPos.z };
+    bool anchorValid[2] = { entry->lastValid, ped != 0 };
+    const float radii[3] = { 80.0f, 300.0f, 1000.0f };
+
+    for (int a = 0; a < 2; a++) {
+        if (!anchorValid[a]) continue;
+        for (float radius : radii) {
+            Vehicle v = nat::GET_CLOSEST_VEHICLE(ax[a], ay[a], az[a], radius,
+                (Hash)entry->snap.modelHash, 127);
+            if (!v || !nat::DOES_ENTITY_EXIST(v)) continue;
+            vlog::line("findOld: anchor=%d radius=%.0f candidate=%d", a, radius, (int)v);
+
+            // 匹配判定：Decor 或车牌（绝不误删无辜车）
+            bool match = false;
+            if (identify(v) == entryId) {
+                match = true;
+                vlog::line("findOld: decor match");
+            } else {
+                const char* plate = nat::GET_VEHICLE_NUMBER_PLATE_TEXT(v);
+                if (plate && entry->snap.plate == plate) {
+                    match = true;
+                    vlog::line("findOld: plate match");
+                }
+            }
+            if (!match) {
+                vlog::line("findOld: closest model-match is not ours, skip anchor=%d", a);
+                break; // 同锚点下最近的都不匹配，换锚点
+            }
+
+            if (v == currentPlayerVehicle()) {
+                vlog::line("findOld: candidate is player's vehicle, skip delete");
+                return false;
+            }
+            BOOL ok = FALSE;
+            BOOL isMission = sehIsMissionEntity(v, &ok);
+            if (!ok) vlog::line("findOld: IS_ENTITY_A_MISSION_ENTITY crashed (skipped)");
+            if (!isMission) {
+                sehSetMissionEntity(v, &ok);
+                if (!ok) vlog::line("findOld: SET_ENTITY_AS_MISSION_ENTITY crashed (skipped)");
+            }
+            sehDeleteVehicle(v, &ok);
+            if (!ok) vlog::line("findOld: DELETE_VEHICLE crashed (skipped)");
+            m_entityToEntry.erase((int)v);
+            m_entryToEntity.erase(entryId);
+            vlog::line("findOld: removed old veh=%d", (int)v);
+            return true;
+        }
+    }
+    return false;
 }

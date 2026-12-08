@@ -25,6 +25,14 @@ public:
     // 召唤。成功返回 true，失败填充 err
     bool summon(VehicleStore& store, int entryId, std::string& err);
 
+    // 记录车辆最后已知位置（内存；flush=true 时落盘）
+    void updateLastSeen(VehicleStore& store, Vehicle veh, int entryId, bool flush);
+
+    // 定向查找并移除旧载具（Decor 匹配或车牌匹配才删）：
+    // 围绕"最后已知位置"和玩家位置、逐级扩大半径用 GET_CLOSEST_VEHICLE 搜索
+    // 返回 true = 找到并已删除；false = 没找到
+    bool findAndRemoveOld(VehicleStore& store, int entryId);
+
     // 改车王同步轮询：在驾驶已识别载具时调用，有差异则更新存储并写盘
     // 返回 true 表示发生了同步写盘
     bool syncIfChanged(VehicleStore& store, Vehicle veh, int entryId);

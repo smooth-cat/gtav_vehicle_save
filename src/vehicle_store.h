@@ -8,7 +8,13 @@
 // 所有变更立即原子写盘
 class VehicleStore {
 public:
-    struct Entry { int id = 0; std::string name; VehicleSnapshot snap; };
+    struct Entry {
+        int id = 0;
+        std::string name;
+        VehicleSnapshot snap;
+        float lastX = 0, lastY = 0, lastZ = 0; // 最后已知位置（尽力而为，用于跨会话找回旧车）
+        bool lastValid = false;
+    };
     struct ListMeta { int id = 0; std::string name; std::string created; };
 
     bool load();                    // 全量加载（lists.json + config.json + 激活列表）
@@ -21,6 +27,7 @@ public:
     int addEntry(const std::string& name, const VehicleSnapshot& snap); // 分配 id，自动处理同名序号
     bool removeById(int id);
     bool renameById(int id, const std::string& name);
+    void setLastPos(int id, float x, float y, float z, bool flush); // 内存更新；flush=true 时写盘
     void setNameDisplay(bool v) { m_nameDisplay = v; writeConfig(); }
     bool nameDisplay() const { return m_nameDisplay; }
 

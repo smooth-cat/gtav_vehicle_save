@@ -57,6 +57,8 @@ static void finishKb(Kb purpose, const std::string& res, bool confirmed) {
         VehicleSnapshot snap;
         if (VehicleService::capture(s_saveVeh, snap)) {
             int id = s_store->addEntry(res, snap);
+            Vector3 p = nat::GET_ENTITY_COORDS(s_saveVeh, FALSE);
+            s_store->setLastPos(id, p.x, p.y, p.z, true);
             s_svc->bind(s_saveVeh, id);
             toast("已保存：" + res, 1);
             vlog::line("saved: id=%d name=%s", id, res.c_str());

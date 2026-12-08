@@ -30,6 +30,10 @@ bool VehicleStore::readListFile(int listId, std::vector<Entry>& out) {
                 entry.snap = e["snapshot"].get<VehicleSnapshot>(); // 快照嵌套在 snapshot 字段下
             else
                 entry.snap = e.get<VehicleSnapshot>(); // 兼容旧的扁平结构
+            if (e.contains("last_pos") && e["last_pos"].is_array() && e["last_pos"].size() == 3) {
+                entry.lastX = e["last_pos"][0]; entry.lastY = e["last_pos"][1]; entry.lastZ = e["last_pos"][2];
+                entry.lastValid = true;
+            }
             m_nextEntryId = std::max(m_nextEntryId, entry.id + 1);
             out.push_back(std::move(entry));
         }
@@ -52,6 +56,8 @@ bool VehicleStore::writeListFile(int listId, const std::vector<Entry>& entries) 
         je["id"] = e.id;
         je["name"] = e.name;
         je["snapshot"] = e.snap;
+        if (e.lastValid)
+            je["last_pos"] = { e.lastX, e.lastY, e.lastZ };
         arr.push_back(je);
     }
     j["vehicles"] = arr;
@@ -182,6 +188,14 @@ bool VehicleStore::renameById(int id, const std::string& name) {
         return true;
     }
     return false;
+}
+
+void VehicleStore::setLastPos(int id, float x, float y, float z, bool flush) {
+    for (auto& e : m_entries) if (e.id == id) {
+        e.lastX = x; e.lastY = y; e.lastZ = z; e.lastValid = true;
+        if (flush) flushActive();
+        return;
+    }
 }
 
 std::string VehicleStore::activeListName() const {
