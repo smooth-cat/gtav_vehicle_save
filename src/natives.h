@@ -1,19 +1,56 @@
 #pragma once
 // native 封装
 // 哈希全部来自 alloc8or GTA5 Native DB (legacy PC 哈希, SHV 会在运行时做版本翻译)
+// Enhanced (DX12 版游戏) 上部分冷门 native 可能解析不到（SHV 返回空 handler，调用即崩），
+// 所以捕获/应用类的封装统一走 requireNative() 做存在性检查：缺失 → 跳过 + 记日志。
 #include "main.h"        // ScriptHookV SDK
 #include "types.h"       // Vehicle/Ped/Hash/Vector3 等 SDK 类型
 #include "nativeCaller.h"
+#include "log.h"
 
 namespace nat {
 
-// ---- player / ped ----
+// ---------- SHV 导出探测 ----------
+using SHVGetNativeHandlerFn = void* (*)(unsigned long long hash);
+
+inline SHVGetNativeHandlerFn shvGetNativeHandler() {
+    static SHVGetNativeHandlerFn fn = nullptr;
+    static bool tried = false;
+    if (!tried) {
+        tried = true;
+        HMODULE shv = GetModuleHandleA("ScriptHookV.dll");
+        if (shv) fn = (SHVGetNativeHandlerFn)GetProcAddress(shv, "getNativeHandler");
+        if (!fn) vlog::line("WARN: ScriptHookV.dll export 'getNativeHandler' not found");
+        else vlog::line("SHV getNativeHandler export found");
+    }
+    return fn;
+}
+
+// native 是否存在（null handler 会崩，调用前必须检查）
+inline bool nativeExists(UINT64 hash) {
+    auto fn = shvGetNativeHandler();
+    if (!fn) return true; // 无法验证时按存在处理（保持旧行为）
+    return fn(hash) != nullptr;
+}
+
+// 存在性检查 + 首次缺失记日志
+inline bool requireNative(UINT64 hash) {
+    if (nativeExists(hash)) return true;
+    static UINT64 lastMissing = 0;
+    if (hash != lastMissing) {
+        vlog::line("WARN: native missing, skipped: 0x%016llx", (unsigned long long)hash);
+        lastMissing = hash;
+    }
+    return false;
+}
+
+// ---------- player / ped ----------
 inline Player PLAYER_ID() { return invoke<Player>(0x4F8644AF03D0E0D6); }
 inline Ped GET_PLAYER_PED(Player player) { return invoke<Ped>(0x43A66C31C68491C0, player); }
 inline BOOL IS_PED_IN_ANY_VEHICLE(Ped ped, BOOL atGetIn) { return invoke<BOOL>(0x997ABD671D25CA0B, ped, atGetIn); }
 inline Vehicle GET_VEHICLE_PED_IS_IN(Ped ped, BOOL includeEntering) { return invoke<Vehicle>(0x9A9112A0FE9A4713, ped, includeEntering); }
 
-// ---- entity ----
+// ---------- entity ----------
 inline Vector3 GET_ENTITY_COORDS(Entity entity, BOOL alive) { return invoke<Vector3>(0x3FEF770D40960D5A, entity, alive); }
 inline Vector3 GET_ENTITY_FORWARD_VECTOR(Entity entity) { return invoke<Vector3>(0x0A794A5A57F8DF91, entity); }
 inline float GET_ENTITY_HEADING(Entity entity) { return invoke<float>(0xE83D4F9BA2A38914, entity); }
@@ -24,51 +61,114 @@ inline void SET_ENTITY_AS_MISSION_ENTITY(Entity entity, BOOL host, BOOL grab) { 
 inline void SET_ENTITY_COORDS(Entity entity, float x, float y, float z, BOOL xAxis, BOOL yAxis, BOOL zAxis, BOOL clearArea) { invoke<Void>(0x06843DA7060A026B, entity, x, y, z, xAxis, yAxis, zAxis, clearArea); }
 inline void SET_ENTITY_HEADING(Entity entity, float heading) { invoke<Void>(0x8E2530AA8ADA980E, entity, heading); }
 
-// ---- vehicle info (capture) ----
+// ---------- vehicle info (capture) ----------
 inline int GET_VEHICLE_CLASS(Vehicle veh) { return invoke<int>(0x29439776AAA00A62, veh); }
-inline const char* GET_VEHICLE_NUMBER_PLATE_TEXT(Vehicle veh) { return invoke<const char*>(0x7CE1CCB9B293020E, veh); }
-inline void GET_VEHICLE_COLOURS(Vehicle veh, int* primary, int* secondary) { invoke<Void>(0xA19435F193E081AC, veh, primary, secondary); }
-inline void GET_VEHICLE_EXTRA_COLOURS(Vehicle veh, int* pearl, int* wheel) { invoke<Void>(0x3BC4245933A166F7, veh, pearl, wheel); }
-inline int GET_VEHICLE_EXTRA_COLOUR_5(Vehicle veh) { return invoke<int>(0x7D1464D472D32136, veh); }  // 内饰色
-inline int GET_VEHICLE_EXTRA_COLOUR_6(Vehicle veh) { return invoke<int>(0xB7635E80A5C31BFF, veh); }  // 仪表台色
-inline int GET_VEHICLE_MOD_KIT(Vehicle veh) { return invoke<int>(0x6325D1A044AE510D, veh); }
-inline int GET_NUM_VEHICLE_MODS(Vehicle veh, int modType) { return invoke<int>(0xE38E9162A2500646, veh, modType); }
-inline int GET_VEHICLE_MOD(Vehicle veh, int modType) { return invoke<int>(0x772960298DA26FDB, veh, modType); }
-inline BOOL GET_VEHICLE_MOD_VARIATION(Vehicle veh, int modType) { return invoke<BOOL>(0xB3924ECD70E095DC, veh, modType); }
-inline int GET_VEHICLE_LIVERY(Vehicle veh) { return invoke<int>(0x2BB9230590DA5E8A, veh); }
-inline int GET_VEHICLE_LIVERY2(Vehicle veh) { return invoke<int>(0x60190048C0764A26, veh); }
-inline int GET_VEHICLE_WINDOW_TINT(Vehicle veh) { return invoke<int>(0x0EE21293DAD47C95, veh); }
-inline BOOL GET_VEHICLE_NEON_ENABLED(Vehicle veh, int index) { return invoke<BOOL>(0x8C4B92553E4766A5, veh, index); }
-inline void GET_VEHICLE_NEON_COLOUR(Vehicle veh, int* r, int* g, int* b) { invoke<Void>(0x7619EEE8C886757F, veh, r, g, b); }
-inline void GET_VEHICLE_TYRE_SMOKE_COLOR(Vehicle veh, int* r, int* g, int* b) { invoke<Void>(0xB635392A4938B3C3, veh, r, g, b); }
-inline BOOL GET_VEHICLE_TYRES_CAN_BURST(Vehicle veh) { return invoke<BOOL>(0x678B9BB8C3F58FEB, veh); }
-inline BOOL IS_TOGGLE_MOD_ON(Vehicle veh, int modType) { return invoke<BOOL>(0x84B233A8C8FC8AE7, veh, modType); }
-inline BOOL IS_VEHICLE_EXTRA_TURNED_ON(Vehicle veh, int extraId) { return invoke<BOOL>(0xD2E6822DBFD6C8BD, veh, extraId); }
-inline BOOL DOES_EXTRA_EXIST(Vehicle veh, int extraId) { return invoke<BOOL>(0x1262D55792428154, veh, extraId); }
-inline float GET_VEHICLE_ENVEFF_SCALE(Vehicle veh) { return invoke<float>(0xA82819CAC9C4C403, veh); }
-inline int GET_VEHICLE_WHEEL_TYPE(Vehicle veh) { return invoke<int>(0xB3ED1BFB4BE636DC, veh); }
+inline const char* GET_VEHICLE_NUMBER_PLATE_TEXT(Vehicle veh) {
+    if (!requireNative(0x7CE1CCB9B293020E)) return "";
+    return invoke<const char*>(0x7CE1CCB9B293020E, veh);
+}
+inline void GET_VEHICLE_COLOURS(Vehicle veh, int* primary, int* secondary) {
+    if (!requireNative(0xA19435F193E081AC)) { *primary = 0; *secondary = 0; return; }
+    invoke<Void>(0xA19435F193E081AC, veh, primary, secondary);
+}
+inline void GET_VEHICLE_EXTRA_COLOURS(Vehicle veh, int* pearl, int* wheel) {
+    if (!requireNative(0x3BC4245933A166F7)) { *pearl = 0; *wheel = 0; return; }
+    invoke<Void>(0x3BC4245933A166F7, veh, pearl, wheel);
+}
+inline int GET_VEHICLE_EXTRA_COLOUR_5(Vehicle veh) { // 内饰色
+    if (!requireNative(0x7D1464D472D32136)) return 0;
+    return invoke<int>(0x7D1464D472D32136, veh);
+}
+inline int GET_VEHICLE_EXTRA_COLOUR_6(Vehicle veh) { // 仪表台色
+    if (!requireNative(0xB7635E80A5C31BFF)) return 0;
+    return invoke<int>(0xB7635E80A5C31BFF, veh);
+}
+inline int GET_VEHICLE_MOD_KIT(Vehicle veh) {
+    if (!requireNative(0x6325D1A044AE510D)) return 0;
+    return invoke<int>(0x6325D1A044AE510D, veh);
+}
+inline int GET_NUM_VEHICLE_MODS(Vehicle veh, int modType) {
+    if (!requireNative(0xE38E9162A2500646)) return 0;
+    return invoke<int>(0xE38E9162A2500646, veh, modType);
+}
+inline int GET_VEHICLE_MOD(Vehicle veh, int modType) {
+    if (!requireNative(0x772960298DA26FDB)) return -1;
+    return invoke<int>(0x772960298DA26FDB, veh, modType);
+}
+inline BOOL GET_VEHICLE_MOD_VARIATION(Vehicle veh, int modType) {
+    if (!requireNative(0xB3924ECD70E095DC)) return FALSE;
+    return invoke<BOOL>(0xB3924ECD70E095DC, veh, modType);
+}
+inline int GET_VEHICLE_LIVERY(Vehicle veh) {
+    if (!requireNative(0x2BB9230590DA5E8A)) return -1;
+    return invoke<int>(0x2BB9230590DA5E8A, veh);
+}
+inline int GET_VEHICLE_LIVERY2(Vehicle veh) {
+    if (!requireNative(0x60190048C0764A26)) return -1;
+    return invoke<int>(0x60190048C0764A26, veh);
+}
+inline int GET_VEHICLE_WINDOW_TINT(Vehicle veh) {
+    if (!requireNative(0x0EE21293DAD47C95)) return -1;
+    return invoke<int>(0x0EE21293DAD47C95, veh);
+}
+inline BOOL GET_VEHICLE_NEON_ENABLED(Vehicle veh, int index) {
+    if (!requireNative(0x8C4B92553E4766A5)) return FALSE;
+    return invoke<BOOL>(0x8C4B92553E4766A5, veh, index);
+}
+inline void GET_VEHICLE_NEON_COLOUR(Vehicle veh, int* r, int* g, int* b) {
+    if (!requireNative(0x7619EEE8C886757F)) { *r = 255; *g = 255; *b = 255; return; }
+    invoke<Void>(0x7619EEE8C886757F, veh, r, g, b);
+}
+inline void GET_VEHICLE_TYRE_SMOKE_COLOR(Vehicle veh, int* r, int* g, int* b) {
+    if (!requireNative(0xB635392A4938B3C3)) { *r = 255; *g = 255; *b = 255; return; }
+    invoke<Void>(0xB635392A4938B3C3, veh, r, g, b);
+}
+inline BOOL GET_VEHICLE_TYRES_CAN_BURST(Vehicle veh) {
+    if (!requireNative(0x678B9BB8C3F58FEB)) return FALSE;
+    return invoke<BOOL>(0x678B9BB8C3F58FEB, veh);
+}
+inline BOOL IS_TOGGLE_MOD_ON(Vehicle veh, int modType) {
+    if (!requireNative(0x84B233A8C8FC8AE7)) return FALSE;
+    return invoke<BOOL>(0x84B233A8C8FC8AE7, veh, modType);
+}
+inline BOOL IS_VEHICLE_EXTRA_TURNED_ON(Vehicle veh, int extraId) {
+    if (!requireNative(0xD2E6822DBFD6C8BD)) return FALSE;
+    return invoke<BOOL>(0xD2E6822DBFD6C8BD, veh, extraId);
+}
+inline BOOL DOES_EXTRA_EXIST(Vehicle veh, int extraId) {
+    if (!requireNative(0x1262D55792428154)) return FALSE;
+    return invoke<BOOL>(0x1262D55792428154, veh, extraId);
+}
+inline float GET_VEHICLE_ENVEFF_SCALE(Vehicle veh) {
+    if (!requireNative(0xA82819CAC9C4C403)) return -1.0f;
+    return invoke<float>(0xA82819CAC9C4C403, veh);
+}
+inline int GET_VEHICLE_WHEEL_TYPE(Vehicle veh) {
+    if (!requireNative(0xB3ED1BFB4BE636DC)) return -1;
+    return invoke<int>(0xB3ED1BFB4BE636DC, veh);
+}
 
-// ---- vehicle apply (spawn / sync) ----
-inline void SET_VEHICLE_COLOURS(Vehicle veh, int primary, int secondary) { invoke<Void>(0x4F1D4BE3A7F24601, veh, primary, secondary); }
-inline void SET_VEHICLE_EXTRA_COLOURS(Vehicle veh, int pearl, int wheel) { invoke<Void>(0x2036F561ADD12E33, veh, pearl, wheel); }
-inline void SET_VEHICLE_EXTRA_COLOUR_5(Vehicle veh, int color) { invoke<Void>(0xF40DD601A65F7F19, veh, color); }
-inline void SET_VEHICLE_EXTRA_COLOUR_6(Vehicle veh, int color) { invoke<Void>(0x6089CDF6A57F326C, veh, color); }
-inline void SET_VEHICLE_MOD_KIT(Vehicle veh, int modKit) { invoke<Void>(0x1F2AA07F00B3217A, veh, modKit); }
-inline void SET_VEHICLE_MOD(Vehicle veh, int modType, int modIndex, BOOL customTires) { invoke<Void>(0x6AF0636DDEDCB6DD, veh, modType, modIndex, customTires); }
-inline void SET_VEHICLE_LIVERY(Vehicle veh, int livery) { invoke<Void>(0x60BF608F1B8CD1B6, veh, livery); }
-inline void SET_VEHICLE_LIVERY2(Vehicle veh, int livery) { invoke<Void>(0xA6D3A8750DC73270, veh, livery); }
-inline void SET_VEHICLE_WINDOW_TINT(Vehicle veh, int tint) { invoke<Void>(0x57C51E6BAD752696, veh, tint); }
-inline void SET_VEHICLE_NEON_ENABLED(Vehicle veh, int index, BOOL toggle) { invoke<Void>(0x2AA720E4287BF269, veh, index, toggle); }
-inline void SET_VEHICLE_NEON_COLOUR(Vehicle veh, int r, int g, int b) { invoke<Void>(0x8E0A582209A62695, veh, r, g, b); }
-inline void SET_VEHICLE_TYRE_SMOKE_COLOR(Vehicle veh, int r, int g, int b) { invoke<Void>(0xB5BA80F839791C0F, veh, r, g, b); }
-inline void SET_VEHICLE_TYRES_CAN_BURST(Vehicle veh, BOOL toggle) { invoke<Void>(0xEB9DC3C7D8596C46, veh, toggle); }
-inline void TOGGLE_VEHICLE_MOD(Vehicle veh, int modType, BOOL toggle) { invoke<Void>(0x2A1F4F37F95BAD08, veh, modType, toggle); }
-inline void SET_VEHICLE_EXTRA(Vehicle veh, int extraId, BOOL disabled) { invoke<Void>(0x7EE3A3C5E4A40CC9, veh, extraId, disabled); }
-inline void SET_VEHICLE_ENVEFF_SCALE(Vehicle veh, float fade) { invoke<Void>(0x3AFDC536C3D01674, veh, fade); }
-inline void SET_VEHICLE_WHEEL_TYPE(Vehicle veh, int wheelType) { invoke<Void>(0x487EB21CC7295BA1, veh, wheelType); }
-inline void SET_VEHICLE_NUMBER_PLATE_TEXT(Vehicle veh, const char* text) { invoke<Void>(0x95A88F0B409CDA47, veh, text); }
+// ---------- vehicle apply (spawn / sync) ----------
+inline void SET_VEHICLE_COLOURS(Vehicle veh, int primary, int secondary) { if (requireNative(0x4F1D4BE3A7F24601)) invoke<Void>(0x4F1D4BE3A7F24601, veh, primary, secondary); }
+inline void SET_VEHICLE_EXTRA_COLOURS(Vehicle veh, int pearl, int wheel) { if (requireNative(0x2036F561ADD12E33)) invoke<Void>(0x2036F561ADD12E33, veh, pearl, wheel); }
+inline void SET_VEHICLE_EXTRA_COLOUR_5(Vehicle veh, int color) { if (requireNative(0xF40DD601A65F7F19)) invoke<Void>(0xF40DD601A65F7F19, veh, color); }
+inline void SET_VEHICLE_EXTRA_COLOUR_6(Vehicle veh, int color) { if (requireNative(0x6089CDF6A57F326C)) invoke<Void>(0x6089CDF6A57F326C, veh, color); }
+inline void SET_VEHICLE_MOD_KIT(Vehicle veh, int modKit) { if (requireNative(0x1F2AA07F00B3217A)) invoke<Void>(0x1F2AA07F00B3217A, veh, modKit); }
+inline void SET_VEHICLE_MOD(Vehicle veh, int modType, int modIndex, BOOL customTires) { if (requireNative(0x6AF0636DDEDCB6DD)) invoke<Void>(0x6AF0636DDEDCB6DD, veh, modType, modIndex, customTires); }
+inline void SET_VEHICLE_LIVERY(Vehicle veh, int livery) { if (requireNative(0x60BF608F1B8CD1B6)) invoke<Void>(0x60BF608F1B8CD1B6, veh, livery); }
+inline void SET_VEHICLE_LIVERY2(Vehicle veh, int livery) { if (requireNative(0xA6D3A8750DC73270)) invoke<Void>(0xA6D3A8750DC73270, veh, livery); }
+inline void SET_VEHICLE_WINDOW_TINT(Vehicle veh, int tint) { if (requireNative(0x57C51E6BAD752696)) invoke<Void>(0x57C51E6BAD752696, veh, tint); }
+inline void SET_VEHICLE_NEON_ENABLED(Vehicle veh, int index, BOOL toggle) { if (requireNative(0x2AA720E4287BF269)) invoke<Void>(0x2AA720E4287BF269, veh, index, toggle); }
+inline void SET_VEHICLE_NEON_COLOUR(Vehicle veh, int r, int g, int b) { if (requireNative(0x8E0A582209A62695)) invoke<Void>(0x8E0A582209A62695, veh, r, g, b); }
+inline void SET_VEHICLE_TYRE_SMOKE_COLOR(Vehicle veh, int r, int g, int b) { if (requireNative(0xB5BA80F839791C0F)) invoke<Void>(0xB5BA80F839791C0F, veh, r, g, b); }
+inline void SET_VEHICLE_TYRES_CAN_BURST(Vehicle veh, BOOL toggle) { if (requireNative(0xEB9DC3C7D8596C46)) invoke<Void>(0xEB9DC3C7D8596C46, veh, toggle); }
+inline void TOGGLE_VEHICLE_MOD(Vehicle veh, int modType, BOOL toggle) { if (requireNative(0x2A1F4F37F95BAD08)) invoke<Void>(0x2A1F4F37F95BAD08, veh, modType, toggle); }
+inline void SET_VEHICLE_EXTRA(Vehicle veh, int extraId, BOOL disabled) { if (requireNative(0x7EE3A3C5E4A40CC9)) invoke<Void>(0x7EE3A3C5E4A40CC9, veh, extraId, disabled); }
+inline void SET_VEHICLE_ENVEFF_SCALE(Vehicle veh, float fade) { if (requireNative(0x3AFDC536C3D01674)) invoke<Void>(0x3AFDC536C3D01674, veh, fade); }
+inline void SET_VEHICLE_WHEEL_TYPE(Vehicle veh, int wheelType) { if (requireNative(0x487EB21CC7295BA1)) invoke<Void>(0x487EB21CC7295BA1, veh, wheelType); }
+inline void SET_VEHICLE_NUMBER_PLATE_TEXT(Vehicle veh, const char* text) { if (requireNative(0x95A88F0B409CDA47)) invoke<Void>(0x95A88F0B409CDA47, veh, text); }
 
-// ---- vehicle state ----
+// ---------- vehicle state ----------
 inline void SET_VEHICLE_ENGINE_ON(Vehicle veh, BOOL value, BOOL instantly, BOOL disableAutoStart) { invoke<Void>(0x2497C4717C8B881E, veh, value, instantly, disableAutoStart); }
 inline BOOL GET_IS_VEHICLE_ENGINE_RUNNING(Vehicle veh) { return invoke<BOOL>(0xAE31E7DF9B5B132E, veh); }
 inline void SET_VEHICLE_DOORS_LOCKED(Vehicle veh, int lockStatus) { invoke<Void>(0xB664292EAECF7FA6, veh, lockStatus); }
@@ -78,7 +178,7 @@ inline void SET_VEHICLE_HAS_BEEN_OWNED_BY_PLAYER(Vehicle veh, BOOL owned) { invo
 inline void SET_VEHICLE_FIXED(Vehicle veh) { invoke<Void>(0x115722B1B9C14C1C, veh); }
 inline void DELETE_VEHICLE(Vehicle veh) { invoke<Void>(0xEA386986E786A54F, veh); }
 
-// ---- streaming ----
+// ---------- streaming ----------
 inline void REQUEST_MODEL(Hash model) { invoke<Void>(0x963D27A58DF860AC, model); }
 inline BOOL HAS_MODEL_LOADED(Hash model) { return invoke<BOOL>(0x98A4EB5D89A0C952, model); }
 inline void SET_MODEL_AS_NO_LONGER_NEEDED(Hash model) { invoke<Void>(0xE532F5D78798DAAB, model); }
@@ -86,13 +186,13 @@ inline Vehicle CREATE_VEHICLE(Hash model, float x, float y, float z, float headi
     return invoke<Vehicle>(0xAF35D0D2583051B0, model, x, y, z, heading, isNetwork, bScriptHostVeh, p7);
 }
 
-// ---- world ----
+// ---------- world ----------
 inline BOOL GET_GROUND_Z_FOR_3D_COORD(float x, float y, float z, float* groundZ, BOOL ignoreWater) { return invoke<BOOL>(0xC906A7DAB05C8D2B, x, y, z, groundZ, ignoreWater); }
 inline BOOL GET_WATER_HEIGHT(float x, float y, float z, float* height) { return invoke<BOOL>(0xF6829842C06AE524, x, y, z, height); }
 inline Interior GET_INTERIOR_AT_COORDS(float x, float y, float z) { return invoke<Interior>(0xB0F7F8663821D9C3, x, y, z); }
 inline void GET_MODEL_DIMENSIONS(Hash model, Vector3* minimum, Vector3* maximum) { invoke<Void>(0x03E8D3D5F549087A, model, minimum, maximum); }
 
-// ---- decorator ----
+// ---------- decorator ----------
 inline void DECOR_REGISTER(const char* name, int type) { invoke<Void>(0x9FD90732F56403CE, name, type); }
 inline BOOL DECOR_IS_REGISTERED_AS_TYPE(const char* name, int type) { return invoke<BOOL>(0x4F14F9F870D6FBC8, name, type); }
 inline BOOL DECOR_SET_INT(Entity entity, const char* name, int value) { return invoke<BOOL>(0x0CE3AA5E1CA19E10, entity, name, value); }
@@ -100,7 +200,7 @@ inline int DECOR_GET_INT(Entity entity, const char* name) { return invoke<int>(0
 inline BOOL DECOR_EXIST_ON(Entity entity, const char* name) { return invoke<BOOL>(0x05661B80A8C9165F, entity, name); }
 inline void DECOR_REMOVE(Entity entity, const char* name) { invoke<Void>(0x00EE9F297C738720, entity, name); }
 
-// ---- HUD / text ----
+// ---------- HUD / text ----------
 inline void BEGIN_TEXT_COMMAND_DISPLAY_TEXT(const char* gxtLabel) { invoke<Void>(0x25FBB336DF1804CB, gxtLabel); }
 inline void ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME(const char* text) { invoke<Void>(0x6C188BE134E074AA, text); }
 inline void END_TEXT_COMMAND_DISPLAY_TEXT(float x, float y, int p2) { invoke<Void>(0xCD015E5BB0D96A57, x, y, p2); }
@@ -108,10 +208,20 @@ inline void SET_TEXT_FONT(int fontType) { invoke<Void>(0x66E0276CC5F6B9DA, fontT
 inline void SET_TEXT_SCALE(float scale, float size) { invoke<Void>(0x07C837F9A01C34C9, scale, size); }
 inline void SET_TEXT_COLOUR(int r, int g, int b, int a) { invoke<Void>(0xBE6B23FFA53FB442, r, g, b, a); }
 inline void SET_TEXT_OUTLINE() { invoke<Void>(0x2513DFB0FB8400FE); }
-inline const char* GET_DISPLAY_NAME_FROM_VEHICLE_MODEL(Hash modelHash) { return invoke<const char*>(0xB215AAC32D25D019, modelHash); }
-inline const char* GET_FILENAME_FOR_AUDIO_CONVERSATION(const char* labelName) { return invoke<const char*>(0x7B5280EBA9840C72, labelName); }
+inline const char* GET_DISPLAY_NAME_FROM_VEHICLE_MODEL(Hash modelHash) {
+    if (!requireNative(0xB215AAC32D25D019)) return "";
+    return invoke<const char*>(0xB215AAC32D25D019, modelHash);
+}
+inline const char* GET_FILENAME_FOR_AUDIO_CONVERSATION(const char* labelName) {
+    if (!requireNative(0x7B5280EBA9840C72)) return labelName;
+    return invoke<const char*>(0x7B5280EBA9840C72, labelName);
+}
 
-// ---- misc guards ----
+// ---------- HUD feed（游戏右上角通知，ImGui 未就绪时的 toast 兜底） ----------
+inline void BEGIN_TEXT_COMMAND_THEFEED_POST(const char* gxtLabel) { invoke<Void>(0x202709F4C58A0424, gxtLabel); }
+inline void END_TEXT_COMMAND_THEFEED_POST_TICKER(BOOL blink, BOOL p1) { invoke<Void>(0x2ED7843F8F801023, blink, p1); }
+
+// ---------- misc guards ----------
 inline BOOL GET_IS_LOADING_SCREEN_ACTIVE() { return invoke<BOOL>(0x10D0A8F259E93EC9); }
 inline BOOL NETWORK_IS_SESSION_STARTED() { return invoke<BOOL>(0x9DE624D2FC4B603F); }
 inline void SET_PLAYER_CONTROL(Player player, BOOL hasControl, int flags) { invoke<Void>(0x8D32347D6D4C40A2, player, hasControl, flags); }

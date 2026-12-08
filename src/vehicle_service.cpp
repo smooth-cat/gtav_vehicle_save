@@ -2,6 +2,7 @@
 #include "vehicle_types.h"
 #include "natives.h"
 #include "shared.h"
+#include "log.h"
 
 #include <cmath>
 #include <algorithm>
@@ -89,6 +90,8 @@ void VehicleService::cleanupDead() {
 
 bool VehicleService::capture(Vehicle veh, VehicleSnapshot& out) {
     if (!veh || !nat::DOES_ENTITY_EXIST(veh)) return false;
+    bool vb = vlog::verbose();
+    if (vb) vlog::line("capture [1/7] entity ok veh=%d", (int)veh);
 
     Hash model = nat::GET_ENTITY_MODEL(veh);
     out.modelHash = model;
@@ -98,6 +101,8 @@ bool VehicleService::capture(Vehicle veh, VehicleSnapshot& out) {
         out.plate = p ? p : "";
     }
     out.modelName = modelDisplayName(model);
+    if (vb) vlog::line("capture [2/7] model=%08llx class=%d plate=%s name=%s",
+        (unsigned long long)model, out.vehicleClass, out.plate.c_str(), out.modelName.c_str());
 
     int a = 0, b = 0;
     nat::GET_VEHICLE_COLOURS(veh, &a, &b);
@@ -107,6 +112,9 @@ bool VehicleService::capture(Vehicle veh, VehicleSnapshot& out) {
     out.interiorColor = nat::GET_VEHICLE_EXTRA_COLOUR_5(veh);
     out.dashboardColor = nat::GET_VEHICLE_EXTRA_COLOUR_6(veh);
     out.enveffScale = nat::GET_VEHICLE_ENVEFF_SCALE(veh);
+    if (vb) vlog::line("capture [3/7] colors prim=%d sec=%d pearl=%d wheel=%d int=%d dash=%d enveff=%.2f",
+        out.colorPrimary, out.colorSecondary, out.pearlColor, out.wheelColor,
+        out.interiorColor, out.dashboardColor, out.enveffScale);
 
     out.modKit = nat::GET_VEHICLE_MOD_KIT(veh);
     for (int t = 0; t <= 49; t++) {
@@ -118,22 +126,26 @@ bool VehicleService::capture(Vehicle veh, VehicleSnapshot& out) {
             if (nat::GET_VEHICLE_MOD_VARIATION(veh, t)) out.modVariation[t] = 1;
         }
     }
+    if (vb) vlog::line("capture [4/7] modkit=%d mods=%d", out.modKit, (int)out.mods.size());
 
     for (int i = 0; i <= 15; i++) {
         if (nat::DOES_EXTRA_EXIST(veh, i))
             out.extras[i] = nat::IS_VEHICLE_EXTRA_TURNED_ON(veh, i) != 0;
     }
+    if (vb) vlog::line("capture [5/7] extras=%d", (int)out.extras.size());
 
     out.wheelType = nat::GET_VEHICLE_WHEEL_TYPE(veh);
     out.bulletproofTires = !nat::GET_VEHICLE_TYRES_CAN_BURST(veh);
     {
-        int r = 0, g = 0, b = 0;
-        nat::GET_VEHICLE_TYRE_SMOKE_COLOR(veh, &r, &g, &b);
-        out.smokeR = r; out.smokeG = g; out.smokeB = b;
+        int r = 0, g = 0, b2 = 0;
+        nat::GET_VEHICLE_TYRE_SMOKE_COLOR(veh, &r, &g, &b2);
+        out.smokeR = r; out.smokeG = g; out.smokeB = b2;
     }
     out.smokeEnabled = nat::IS_TOGGLE_MOD_ON(veh, 20) != 0;
     out.turbo = nat::IS_TOGGLE_MOD_ON(veh, 18) != 0;
     out.xenon = nat::IS_TOGGLE_MOD_ON(veh, 22) != 0;
+    if (vb) vlog::line("capture [6/7] wheelType=%d bulletproof=%d smoke=%d turbo=%d xenon=%d",
+        out.wheelType, (int)out.bulletproofTires, (int)out.smokeEnabled, (int)out.turbo, (int)out.xenon);
 
     for (int i = 0; i < 4; i++) out.neon[i] = nat::GET_VEHICLE_NEON_ENABLED(veh, i) != 0;
     {
@@ -145,6 +157,9 @@ bool VehicleService::capture(Vehicle veh, VehicleSnapshot& out) {
     out.windowTint = nat::GET_VEHICLE_WINDOW_TINT(veh);
     out.livery = nat::GET_VEHICLE_LIVERY(veh);
     out.livery2 = nat::GET_VEHICLE_LIVERY2(veh);
+    if (vb) vlog::line("capture [7/7] neon=%d%d%d%d tint=%d livery=%d/%d done",
+        (int)out.neon[0], (int)out.neon[1], (int)out.neon[2], (int)out.neon[3],
+        out.windowTint, out.livery, out.livery2);
     return true;
 }
 
@@ -191,18 +206,21 @@ void VehicleService::apply(Vehicle veh, const VehicleSnapshot& s) {
 // ---------- summon ----------
 
 bool VehicleService::summon(VehicleStore& store, int entryId, std::string& err) {
+    vlog::setVerbose(true);
+    vlog::line("summon [1/8] entry=%d", entryId);
     const VehicleStore::Entry* entry = store.findById(entryId);
-    if (!entry) { err = "条目不存在"; return false; }
+    if (!entry) { err = "条目不存在"; vlog::setVerbose(false); return false; }
 
     Vehicle playerVeh = currentPlayerVehicle();
     int drivenId = identify(playerVeh);
-    if (drivenId == entryId) { err = "正在驾驶目标载具"; return false; }
+    if (drivenId == entryId) { err = "正在驾驶目标载具"; vlog::setVerbose(false); return false; }
 
     // 唯一性：移除世界里已存在的该载具
     auto it = m_entryToEntity.find(entryId);
     if (it != m_entryToEntity.end() && it->second && nat::DOES_ENTITY_EXIST((Entity)it->second)) {
         Vehicle old = (Vehicle)it->second;
-        if (old == playerVeh) { err = "正在驾驶目标载具"; return false; }
+        vlog::line("summon [2/8] removing old veh=%d", (int)old);
+        if (old == playerVeh) { err = "正在驾驶目标载具"; vlog::setVerbose(false); return false; }
         if (!nat::IS_ENTITY_A_MISSION_ENTITY(old)) nat::SET_ENTITY_AS_MISSION_ENTITY(old, TRUE, TRUE);
         nat::DELETE_VEHICLE(old);
         m_entityToEntry.erase((int)old);
@@ -210,18 +228,20 @@ bool VehicleService::summon(VehicleStore& store, int entryId, std::string& err) 
     }
 
     Hash model = entry->snap.modelHash;
+    vlog::line("summon [3/8] request model=%08llx", (unsigned long long)model);
     nat::REQUEST_MODEL(model);
     int tries = 0;
     while (!nat::HAS_MODEL_LOADED(model)) {
         WAIT(0);
-        if (++tries > 200) { err = "载具模型加载失败"; nat::SET_MODEL_AS_NO_LONGER_NEEDED(model); return false; }
+        if (++tries > 200) { err = "载具模型加载失败"; vlog::line("summon: model load timeout"); nat::SET_MODEL_AS_NO_LONGER_NEEDED(model); vlog::setVerbose(false); return false; }
     }
 
     // 落点：玩家面前，逐级退让
     Ped ped = currentPlayerPed();
-    if (!ped) { err = "玩家不可用"; return false; }
+    if (!ped) { err = "玩家不可用"; vlog::setVerbose(false); return false; }
     Vector3 pp = nat::GET_ENTITY_COORDS(ped, FALSE);
     Vector3 fwd = nat::GET_ENTITY_FORWARD_VECTOR(ped);
+    vlog::line("summon [4/8] player=(%.1f,%.1f,%.1f)", pp.x, pp.y, pp.z);
 
     Vector3 dmin{}, dmax{};
     nat::GET_MODEL_DIMENSIONS(model, &dmin, &dmax);
@@ -254,9 +274,12 @@ bool VehicleService::summon(VehicleStore& store, int entryId, std::string& err) 
     }
     if (!found) {
         err = isClassBoat(cls) ? "召唤失败：附近没有水面" : "召唤失败：附近没有合适空地";
+        vlog::line("summon: no spot found");
         nat::SET_MODEL_AS_NO_LONGER_NEEDED(model);
+        vlog::setVerbose(false);
         return false;
     }
+    vlog::line("summon [5/8] spot=(%.1f,%.1f,%.1f)", spot.x, spot.y, spot.z);
 
     float dx = spot.x - pp.x, dy = spot.y - pp.y;
     float a = atan2f(dx, dy) * 57.29577951f; // 弧度→度，GTA 航向系（0=北）
@@ -265,18 +288,24 @@ bool VehicleService::summon(VehicleStore& store, int entryId, std::string& err) 
     Vehicle veh = nat::CREATE_VEHICLE(model, spot.x, spot.y, spot.z, heading, FALSE, FALSE, FALSE);
     if (!veh || !nat::DOES_ENTITY_EXIST(veh)) {
         err = "召唤失败：生成失败";
+        vlog::line("summon: CREATE_VEHICLE failed");
         nat::SET_MODEL_AS_NO_LONGER_NEEDED(model);
+        vlog::setVerbose(false);
         return false;
     }
     nat::SET_ENTITY_AS_MISSION_ENTITY(veh, TRUE, TRUE);
     if (!isClassBoat(cls)) nat::SET_VEHICLE_ON_GROUND_PROPERLY(veh, FALSE);
+    vlog::line("summon [6/8] created veh=%d heading=%.1f", (int)veh, heading);
 
+    vlog::line("summon [7/8] applying snapshot (verbose)");
     apply(veh, entry->snap);
     nat::SET_VEHICLE_ENGINE_ON(veh, FALSE, TRUE, FALSE);
     nat::SET_VEHICLE_DOORS_LOCKED(veh, 1); // 1 = 解锁
     bind(veh, entryId);
 
     nat::SET_MODEL_AS_NO_LONGER_NEEDED(model);
+    vlog::line("summon [8/8] done");
+    vlog::setVerbose(false);
     return true;
 }
 

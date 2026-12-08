@@ -3,11 +3,13 @@
 #include "shared.h"
 #include "natives.h"
 #include "util.h"
+#include "log.h"
 
 #include <string>
 
 VehicleStore g_store;
 std::atomic<bool> g_menuOpen{ false };
+std::atomic<bool> g_dxReady{ false };
 SharedState g_shared;
 CommandQueue g_cmds;
 
@@ -21,6 +23,15 @@ static void pushToast(const std::string& text, int kind) {
     std::lock_guard<std::mutex> lk(g_shared.mtx);
     g_shared.toasts.push_back({ text, nowSec() + 4.0f, kind });
     while (g_shared.toasts.size() > 6) g_shared.toasts.pop_front();
+    vlog::line("toast(%d): %s", kind, text.c_str());
+
+    // ImGui 未就绪时（Enhanced 上 DX11 后端初始化会失败），用游戏右上角通知兜底
+    if (!g_dxReady.load(std::memory_order_relaxed)) {
+        std::string acp = util::utf8ToGame(text);
+        nat::BEGIN_TEXT_COMMAND_THEFEED_POST("STRING");
+        nat::ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME(acp.c_str());
+        nat::END_TEXT_COMMAND_THEFEED_POST_TICKER(FALSE, FALSE);
+    }
 }
 
 static void pruneToasts() {
@@ -53,8 +64,14 @@ static void openSaveFlow() {
     if (id) {
         if (auto* e = g_store.findById(id)) { pushToast("该载具已保存：" + e->name, 0); return; }
     }
+    vlog::line("save flow: begin capture veh=%d (verbose on)", (int)veh);
+    vlog::setVerbose(true);
     VehicleSnapshot snap;
-    if (!VehicleService::capture(veh, snap)) { pushToast("读取载具信息失败", 2); return; }
+    bool ok = VehicleService::capture(veh, snap);
+    vlog::setVerbose(false);
+    vlog::line("save flow: capture done ok=%d model=%s plate=%s", (int)ok,
+        snap.modelName.c_str(), snap.plate.c_str());
+    if (!ok) { pushToast("读取载具信息失败", 2); return; }
     std::string def = snap.modelName.empty() ? "载具" : snap.modelName;
     {
         std::lock_guard<std::mutex> lk(g_shared.mtx);
@@ -71,18 +88,25 @@ static void processCommands() {
     bool changed = false;
     while (g_cmds.pop(c)) {
         changed = true;
+        vlog::line("cmd: type=%d id=%d str=%s", (int)c.type, c.id, c.str.c_str());
         switch (c.type) {
         case CmdType::SaveCurrent:
             openSaveFlow();
             break;
         case CmdType::ConfirmSave: {
             if (!g_pendingSaveVeh) break;
+            vlog::line("confirm save: capture veh=%d (verbose on)", (int)g_pendingSaveVeh);
+            vlog::setVerbose(true);
             VehicleSnapshot snap;
-            if (VehicleService::capture(g_pendingSaveVeh, snap)) {
+            bool ok = VehicleService::capture(g_pendingSaveVeh, snap);
+            vlog::setVerbose(false);
+            if (ok) {
                 int id = g_store.addEntry(c.str, snap);
                 g_service.bind(g_pendingSaveVeh, id);
+                vlog::line("saved: id=%d name=%s", id, c.str.c_str());
                 pushToast("已保存：" + c.str, 1);
             } else {
+                vlog::line("confirm save: capture FAILED");
                 pushToast("读取载具信息失败", 2);
             }
             g_pendingSaveVeh = 0;
@@ -170,9 +194,18 @@ static void updateOverlayText(Vehicle veh) {
 // ---------- script main ----------
 
 void scriptMainEntry() {
+    vlog::init();
+    vlog::line("script main started");
+
     g_service.init();
     g_store.load();
     refreshShared();
+    {
+        std::lock_guard<std::mutex> lk(g_shared.mtx);
+        vlog::line("store loaded: lists=%d active=%d(%s) entries=%d",
+            (int)g_shared.lists.size(), g_shared.activeListId,
+            g_shared.activeListName.c_str(), (int)g_shared.entries.size());
+    }
 
     DWORD lastCleanup = 0, lastSync = 0;
 

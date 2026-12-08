@@ -11,6 +11,7 @@ add_library(VehicleSave SHARED
   src/vehicle_store.cpp
   src/ui.cpp
   src/util.cpp
+  src/log.cpp
   # imgui
   vendor/imgui/imgui.cpp
   vendor/imgui/imgui_draw.cpp

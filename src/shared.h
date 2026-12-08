@@ -46,6 +46,8 @@ struct SharedState {
 
 // 主菜单开关（键盘 handler 在主线程写，Present/脚本线程读）
 extern std::atomic<bool> g_menuOpen;
+// ImGui（DX11/DX12 后端）是否已初始化成功；脚本线程据此决定是否用 HUD 通知兜底
+extern std::atomic<bool> g_dxReady;
 
 struct CommandQueue {
     std::mutex mtx;

@@ -46,6 +46,16 @@ std::string wideToUtf8(const std::wstring& w) {
     return s;
 }
 
+std::string utf8ToGame(const std::string& s) {
+    // 游戏 HUD 文本用系统 ANSI 代码页（中文系统为 GBK/CP936）
+    if (s.empty()) return {};
+    std::wstring w = utf8ToWide(s);
+    int n = WideCharToMultiByte(CP_ACP, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+    std::string out(n, 0);
+    WideCharToMultiByte(CP_ACP, 0, w.data(), (int)w.size(), out.data(), n, nullptr, nullptr);
+    return out;
+}
+
 std::string baseDir() { return baseDirUtf8(); }
 
 bool readFile(const std::string& utf8Path, std::string& out) {

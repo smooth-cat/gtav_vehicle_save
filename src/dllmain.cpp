@@ -5,9 +5,10 @@
 #include "main.h"       // ScriptHookV SDK
 #include "ui.h"
 #include "shared.h"
+#include "log.h"
+#include "util.h"
 
 static HMODULE g_module = nullptr;
-static std::atomic<bool> g_dxReady{ false };
 static WNDPROC g_origProc = nullptr;
 static HWND g_hwnd = nullptr;
 
@@ -21,22 +22,42 @@ LRESULT CALLBACK HookWndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 static void OnPresent(void* scPtr) {
     auto* sc = (IDXGISwapChain*)scPtr;
     if (!g_dxReady.load(std::memory_order_acquire)) {
-        ID3D11Device* dev = nullptr;
-        if (FAILED(sc->GetDevice(__uuidof(ID3D11Device), (void**)&dev)) || !dev) return;
-        ID3D11DeviceContext* ctx = nullptr;
-        dev->GetImmediateContext(&ctx);
+        static bool probed = false;
+        if (probed) return;
+        probed = true;
+
         DXGI_SWAP_CHAIN_DESC desc{};
-        sc->GetDesc(&desc);
-        HWND hwnd = desc.OutputWindow;
-        if (!hwnd || !IsWindow(hwnd)) hwnd = FindWindowW(L"GrcWindow", nullptr);
-        if (hwnd) {
-            g_hwnd = hwnd;
-            g_origProc = (WNDPROC)SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (LONG_PTR)HookWndProc);
+        if (SUCCEEDED(sc->GetDesc(&desc)))
+            vlog::line("present: swapchain %dx%d format=%d windowed=%d, hwnd=0x%p",
+                desc.BufferDesc.Width, desc.BufferDesc.Height, (int)desc.BufferDesc.Format,
+                (int)desc.Windowed, (void*)desc.OutputWindow);
+
+        ID3D11Device* dev = nullptr;
+        HRESULT hr11 = sc->GetDevice(__uuidof(ID3D11Device), (void**)&dev);
+        vlog::line("present: GetDevice(ID3D11Device) hr=0x%08lX %s",
+            (unsigned long)hr11, SUCCEEDED(hr11) && dev ? "(DX11 ok)" : "(fail -> DX12 game?)");
+        if (SUCCEEDED(hr11) && dev) {
+            ID3D11DeviceContext* ctx = nullptr;
+            dev->GetImmediateContext(&ctx);
+            HWND hwnd = desc.OutputWindow;
+            if (!hwnd || !IsWindow(hwnd)) hwnd = FindWindowW(L"GrcWindow", nullptr);
+            if (hwnd) {
+                g_hwnd = hwnd;
+                g_origProc = (WNDPROC)SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (LONG_PTR)HookWndProc);
+                vlog::line("present: wndproc subclassed, hwnd=0x%p", (void*)hwnd);
+            } else {
+                vlog::line("present: WARN no game window found");
+            }
+            uiInit(hwnd, dev, ctx);
+            if (ctx) ctx->Release();
+            dev->Release();
+            g_dxReady.store(true, std::memory_order_release);
+            vlog::line("present: ImGui(DX11) initialized");
+        } else {
+            vlog::line("present: DX12 游戏版检测到，ImGui 暂不支持（UI/提示走 HUD 通知兜底）");
+            vlog::line("present: DX12 backend TODO");
         }
-        uiInit(hwnd, dev, ctx);
-        if (ctx) ctx->Release();
-        dev->Release();
-        g_dxReady.store(true, std::memory_order_release);
+        return;
     }
     if (g_dxReady.load(std::memory_order_acquire)) {
         // 有内容（菜单/提示/小地图名）才跑 ImGui，关闭时零开销
@@ -58,9 +79,11 @@ static void KeyboardHandlerProc(DWORD key, WORD repeats, BYTE scanCode, BOOL isE
     if (key == VK_F6) {
         bool v = g_menuOpen.load(std::memory_order_relaxed);
         g_menuOpen.store(!v, std::memory_order_relaxed);
+        vlog::line("hotkey F6 -> menu %s", !v ? "open" : "close");
     } else if (key == VK_F7) {
         Command c; c.type = CmdType::SaveCurrent;
         g_cmds.push(std::move(c));
+        vlog::line("hotkey F7 -> SaveCurrent");
     }
 }
 
@@ -68,10 +91,14 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID /*reserved*/) {
     if (reason == DLL_PROCESS_ATTACH) {
         g_module = module;
         DisableThreadLibraryCalls(module);
+        vlog::init();
+        vlog::line("dll attached, module=0x%p", (void*)module);
         scriptRegister(module, scriptMainEntry);
         presentCallbackRegister(OnPresent);
         keyboardHandlerRegister(KeyboardHandlerProc);
+        vlog::line("scriptRegister/presentCallbackRegister/keyboardHandlerRegister done");
     } else if (reason == DLL_PROCESS_DETACH) {
+        vlog::line("dll detach");
         keyboardHandlerUnregister(KeyboardHandlerProc);
         presentCallbackUnregister(OnPresent);
         if (g_hwnd && g_origProc)
