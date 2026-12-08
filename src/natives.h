@@ -217,9 +217,22 @@ inline const char* GET_FILENAME_FOR_AUDIO_CONVERSATION(const char* labelName) {
     return invoke<const char*>(0x7B5280EBA9840C72, labelName);
 }
 
-// ---------- HUD feed（游戏右上角通知，ImGui 未就绪时的 toast 兜底） ----------
+// ---------- HUD feed（游戏右上角通知，toast 走这里） ----------
 inline void BEGIN_TEXT_COMMAND_THEFEED_POST(const char* gxtLabel) { invoke<Void>(0x202709F4C58A0424, gxtLabel); }
 inline void END_TEXT_COMMAND_THEFEED_POST_TICKER(BOOL blink, BOOL p1) { invoke<Void>(0x2ED7843F8F801023, blink, p1); }
+
+// ---------- 原生绘制菜单（DX11/DX12 通吃） ----------
+inline void DRAW_RECT(float x, float y, float width, float height, int r, int g, int b, int a, BOOL p8) { invoke<Void>(0x3A618A217E5154F0, x, y, width, height, r, g, b, a, p8); }
+inline void SET_TEXT_CENTRE(BOOL align) { invoke<Void>(0xC02F4DBFB51D988B, align); }
+
+// ---------- 原生屏幕键盘（名称输入） ----------
+inline void DISPLAY_ONSCREEN_KEYBOARD(int keyboardType, const char* windowTitle, const char* p2, const char* defaultText,
+    const char* defaultConcat1, const char* defaultConcat2, const char* defaultConcat3, int maxInputLength) {
+    invoke<Void>(0x00DC833F2568DBF6, keyboardType, windowTitle, p2, defaultText, defaultConcat1, defaultConcat2, defaultConcat3, maxInputLength);
+}
+inline int UPDATE_ONSCREEN_KEYBOARD() { return invoke<int>(0x0CF2B696BBF945AE); } // 0=进行中 1=完成 2/3=取消
+inline const char* GET_ONSCREEN_KEYBOARD_RESULT() { return invoke<const char*>(0x8362B09B91893647); }
+inline void CANCEL_ONSCREEN_KEYBOARD() { invoke<Void>(0x58A39BE597CE99CD); }
 
 // ---------- misc guards ----------
 inline BOOL GET_IS_LOADING_SCREEN_ACTIVE() { return invoke<BOOL>(0x10D0A8F259E93EC9); }

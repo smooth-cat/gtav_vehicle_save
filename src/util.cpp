@@ -56,6 +56,14 @@ std::string utf8ToGame(const std::string& s) {
     return out;
 }
 
+std::string gameToUtf8(const std::string& s) {
+    if (s.empty()) return {};
+    int n = MultiByteToWideChar(CP_ACP, 0, s.data(), (int)s.size(), nullptr, 0);
+    std::wstring w(n, 0);
+    MultiByteToWideChar(CP_ACP, 0, s.data(), (int)s.size(), w.data(), n);
+    return wideToUtf8(w);
+}
+
 std::string baseDir() { return baseDirUtf8(); }
 
 bool readFile(const std::string& utf8Path, std::string& out) {

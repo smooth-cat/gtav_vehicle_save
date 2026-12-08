@@ -1,7 +1,6 @@
 #include "vehicle_service.h"
 #include "vehicle_types.h"
 #include "natives.h"
-#include "shared.h"
 #include "log.h"
 
 #include <cmath>
@@ -9,8 +8,6 @@
 
 static const char* kDecorName = "vsave_id";
 static const int kDecorType = 2; // int
-
-VehicleService g_service;
 
 // ---------- helpers ----------
 
