@@ -13,10 +13,9 @@ VehicleService g_service;
 
 void showToast(const std::string& text, int kind) {
     vlog::line("toast(%d): %s", kind, text.c_str());
-    // 游戏右上角原生通知（两个版本通用）
-    std::string acp = util::utf8ToGame(text);
+    // 游戏右上角原生通知（文本系统按 UTF-8 解析，直传）
     nat::BEGIN_TEXT_COMMAND_THEFEED_POST("STRING");
-    nat::ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME(acp.c_str());
+    nat::ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME(text.c_str());
     nat::END_TEXT_COMMAND_THEFEED_POST_TICKER(FALSE, FALSE);
 }
 
@@ -28,7 +27,7 @@ static void drawMinimapName(const std::string& text) {
     nat::SET_TEXT_COLOUR(255, 255, 255, 255);
     nat::SET_TEXT_OUTLINE();
     nat::BEGIN_TEXT_COMMAND_DISPLAY_TEXT("STRING");
-    nat::ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME(util::utf8ToGame(text).c_str());
+    nat::ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME(text.c_str()); // UTF-8 直传
     nat::END_TEXT_COMMAND_DISPLAY_TEXT(0.035f, 0.715f, 0);
 }
 

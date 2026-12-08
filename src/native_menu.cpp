@@ -42,8 +42,7 @@ static void toast(const std::string& text, int kind) {
 static void startKb(Kb purpose, const std::string& defaultText, int target = 0) {
     s_kb = purpose;
     s_kbTarget = target;
-    std::string def = util::utf8ToGame(defaultText);
-    nat::DISPLAY_ONSCREEN_KEYBOARD(0, "FMMC_KEY_TIP8", "", def.c_str(), "", "", "", 32);
+    nat::DISPLAY_ONSCREEN_KEYBOARD(0, "FMMC_KEY_TIP8", "", defaultText.c_str(), "", "", "", 32); // UTF-8 直传
     vlog::line("onscreen keyboard open purpose=%d default=%s", (int)purpose, defaultText.c_str());
 }
 
@@ -243,7 +242,7 @@ static void drawText(float x, float y, const std::string& utf8, float scale, int
     nat::SET_TEXT_OUTLINE();
     nat::SET_TEXT_CENTRE(center ? TRUE : FALSE);
     nat::BEGIN_TEXT_COMMAND_DISPLAY_TEXT("STRING");
-    nat::ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME(util::utf8ToGame(utf8).c_str());
+    nat::ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME(utf8.c_str()); // 游戏文本系统按 UTF-8 解析，直传
     nat::END_TEXT_COMMAND_DISPLAY_TEXT(x, y, 0);
 }
 
@@ -300,7 +299,7 @@ void menu::tick() {
             std::string res;
             if (r == 1) {
                 const char* p = nat::GET_ONSCREEN_KEYBOARD_RESULT();
-                if (p) res = util::gameToUtf8(p);
+                if (p) res = p; // 结果按 UTF-8 处理
             }
             finishKb(purpose, res, r == 1);
         }
