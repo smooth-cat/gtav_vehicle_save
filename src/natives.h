@@ -176,7 +176,7 @@ inline void SET_VEHICLE_ON_GROUND_PROPERLY(Vehicle veh, BOOL p1) { invoke<Void>(
 inline void SET_VEHICLE_DIRT_LEVEL(Vehicle veh, float dirt) { invoke<Void>(0x79D3B596FE44EE8B, veh, dirt); }
 inline void SET_VEHICLE_HAS_BEEN_OWNED_BY_PLAYER(Vehicle veh, BOOL owned) { invoke<Void>(0x2B5F9D2AF1F1722D, veh, owned); }
 inline void SET_VEHICLE_FIXED(Vehicle veh) { invoke<Void>(0x115722B1B9C14C1C, veh); }
-inline void DELETE_VEHICLE(Vehicle veh) { invoke<Void>(0xEA386986E786A54F, veh); }
+inline void DELETE_VEHICLE(Vehicle* vehicle) { invoke<Void>(0xEA386986E786A54F, vehicle); } // 传指针！native 会清零句柄
 inline Vehicle GET_CLOSEST_VEHICLE(float x, float y, float z, float radius, Hash modelHash, int flags) { return invoke<Vehicle>(0xF73EB622C4F1689B, x, y, z, radius, modelHash, flags); }
 
 // ---------- streaming ----------

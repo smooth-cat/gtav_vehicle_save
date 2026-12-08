@@ -26,14 +26,13 @@ static BOOL sehSetMissionEntity(Entity e, BOOL* ok) {
     }
     return FALSE;
 }
-static BOOL sehDeleteVehicle(Entity e, BOOL* ok) {
+static void sehDeleteVehicle(Vehicle* veh, BOOL* ok) {
     __try {
-        nat::DELETE_VEHICLE(e);
+        nat::DELETE_VEHICLE(veh);
         *ok = TRUE;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         *ok = FALSE;
     }
-    return FALSE;
 }
 
 static const char* kDecorName = "vsave_id";
@@ -260,8 +259,9 @@ bool VehicleService::summon(VehicleStore& store, int entryId, std::string& err) 
             vlog::line("summon [2b] set as mission, sehOk=%d", (int)ok);
             if (!ok) vlog::line("summon: SET_ENTITY_AS_MISSION_ENTITY crashed (skipped)");
         }
-        sehDeleteVehicle(old, &ok);
-        vlog::line("summon [2c] delete done, sehOk=%d", (int)ok);
+        Vehicle del = old;
+        sehDeleteVehicle(&del, &ok);
+        vlog::line("summon [2c] delete done, sehOk=%d handleAfter=%d", (int)ok, (int)del);
         if (!ok) vlog::line("summon: DELETE_VEHICLE crashed (skipped) — 本次召唤未保证唯一性");
         m_entityToEntry.erase((int)old);
         m_entryToEntity.erase(entryId);
@@ -437,11 +437,12 @@ bool VehicleService::findAndRemoveOld(VehicleStore& store, int entryId) {
                 sehSetMissionEntity(v, &ok);
                 if (!ok) vlog::line("findOld: SET_ENTITY_AS_MISSION_ENTITY crashed (skipped)");
             }
-            sehDeleteVehicle(v, &ok);
+            Vehicle del = v;
+            sehDeleteVehicle(&del, &ok);
             if (!ok) vlog::line("findOld: DELETE_VEHICLE crashed (skipped)");
             m_entityToEntry.erase((int)v);
             m_entryToEntity.erase(entryId);
-            vlog::line("findOld: removed old veh=%d", (int)v);
+            vlog::line("findOld: removed old veh=%d handleAfter=%d", (int)v, (int)del);
             return true;
         }
     }
