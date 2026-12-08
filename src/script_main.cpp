@@ -22,7 +22,7 @@ void showToast(const std::string& text, int kind) {
 // ---------- 小地图上方载具名（原生 HUD 文本，每帧绘制） ----------
 
 static void drawMinimapName(const std::string& text) {
-    nat::SET_TEXT_FONT(4);
+    nat::SET_TEXT_FONT(7);
     nat::SET_TEXT_SCALE(0.34f, 0.34f);
     nat::SET_TEXT_COLOUR(255, 255, 255, 255);
     nat::SET_TEXT_OUTLINE();
