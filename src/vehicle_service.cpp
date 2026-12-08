@@ -6,6 +6,36 @@
 #include <cmath>
 #include <algorithm>
 
+// SEH 保护的原生调用（无 C++ 对象，允许 __try）
+// Enhanced 上个别实体 native 可能触发访问违规；捕获后跳过并记日志，避免整局崩溃
+static BOOL sehIsMissionEntity(Entity e, BOOL* ok) {
+    __try {
+        *ok = TRUE;
+        return nat::IS_ENTITY_A_MISSION_ENTITY(e);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        *ok = FALSE;
+        return FALSE;
+    }
+}
+static BOOL sehSetMissionEntity(Entity e, BOOL* ok) {
+    __try {
+        nat::SET_ENTITY_AS_MISSION_ENTITY(e, TRUE, TRUE);
+        *ok = TRUE;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        *ok = FALSE;
+    }
+    return FALSE;
+}
+static BOOL sehDeleteVehicle(Entity e, BOOL* ok) {
+    __try {
+        nat::DELETE_VEHICLE(e);
+        *ok = TRUE;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        *ok = FALSE;
+    }
+    return FALSE;
+}
+
 static const char* kDecorName = "vsave_id";
 static const int kDecorType = 2; // int
 
@@ -216,10 +246,20 @@ bool VehicleService::summon(VehicleStore& store, int entryId, std::string& err) 
     auto it = m_entryToEntity.find(entryId);
     if (it != m_entryToEntity.end() && it->second && nat::DOES_ENTITY_EXIST((Entity)it->second)) {
         Vehicle old = (Vehicle)it->second;
-        vlog::line("summon [2/8] removing old veh=%d", (int)old);
+        vlog::line("summon [2/8] removing old veh=%d playerVeh=%d", (int)old, (int)playerVeh);
         if (old == playerVeh) { err = "正在驾驶目标载具"; vlog::setVerbose(false); return false; }
-        if (!nat::IS_ENTITY_A_MISSION_ENTITY(old)) nat::SET_ENTITY_AS_MISSION_ENTITY(old, TRUE, TRUE);
-        nat::DELETE_VEHICLE(old);
+        BOOL ok = FALSE;
+        BOOL isMission = sehIsMissionEntity(old, &ok);
+        vlog::line("summon [2a] isMission=%d sehOk=%d", (int)isMission, (int)ok);
+        if (!ok) vlog::line("summon: IS_ENTITY_A_MISSION_ENTITY crashed (skipped)");
+        if (!isMission) {
+            sehSetMissionEntity(old, &ok);
+            vlog::line("summon [2b] set as mission, sehOk=%d", (int)ok);
+            if (!ok) vlog::line("summon: SET_ENTITY_AS_MISSION_ENTITY crashed (skipped)");
+        }
+        sehDeleteVehicle(old, &ok);
+        vlog::line("summon [2c] delete done, sehOk=%d", (int)ok);
+        if (!ok) vlog::line("summon: DELETE_VEHICLE crashed (skipped) — 本次召唤未保证唯一性");
         m_entityToEntry.erase((int)old);
         m_entryToEntity.erase(entryId);
     }
