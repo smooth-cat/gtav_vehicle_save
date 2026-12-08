@@ -235,14 +235,21 @@ static void handleKey(DWORD vk, Page page) {
 }
 
 // ---------- 绘制 ----------
+static int s_font = 4;   // F8 循环 0..7
+static int s_enc = 0;    // F9 切换：0=UTF-8 直传 1=UTF-8→GBK
+
+static std::string encText(const std::string& utf8) {
+    return s_enc == 0 ? utf8 : util::utf8ToGame(utf8);
+}
+
 static void drawText(float x, float y, const std::string& utf8, float scale, int r, int g, int b, bool center = false) {
-    nat::SET_TEXT_FONT(4);
+    nat::SET_TEXT_FONT(s_font);
     nat::SET_TEXT_SCALE(scale, scale);
     nat::SET_TEXT_COLOUR(r, g, b, 255);
     nat::SET_TEXT_OUTLINE();
     nat::SET_TEXT_CENTRE(center ? TRUE : FALSE);
     nat::BEGIN_TEXT_COMMAND_DISPLAY_TEXT("STRING");
-    nat::ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME(utf8.c_str()); // 游戏文本系统按 UTF-8 解析，直传
+    nat::ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME(encText(utf8).c_str());
     nat::END_TEXT_COMMAND_DISPLAY_TEXT(x, y, 0);
 }
 
@@ -282,10 +289,10 @@ static void drawMenu() {
     float footTop = y + 0.06f + titleH + visible * rowH;
     nat::DRAW_RECT(x + w / 2, footTop + footerH / 2, w, footerH, 25, 25, 25, 220, FALSE);
     const char* hint =
-        page == Page::Main ? "Enter=选择  F7=保存  Esc=关闭" :
-        page == Page::Lists ? "Enter=设为当前  R=重命名  D=删除" :
+        page == Page::Main ? "Enter=选择 F7=保存 Esc=关闭 | F8=字体 F9=编码" :
+        page == Page::Lists ? "Enter=当前 R=重命名 D=删除" :
         "Enter=选择  Esc=返回";
-    drawText(x + w / 2, footTop + 0.006f, hint, 0.27f, 180, 180, 180, true);
+    drawText(x + w / 2, footTop + 0.006f, hint, 0.24f, 180, 180, 180, true);
 }
 
 // ---------- 每帧 tick ----------
@@ -315,6 +322,16 @@ void menu::tick() {
             continue;
         }
         if (vk == VK_F7) { startSaveFlow(); continue; }
+        if (vk == VK_F8) { // 字体循环调试
+            s_font = (s_font + 1) % 8;
+            toast("字体 = " + std::to_string(s_font), 0);
+            continue;
+        }
+        if (vk == VK_F9) { // 编码切换调试
+            s_enc = 1 - s_enc;
+            toast(s_enc == 0 ? "编码 = UTF-8" : "编码 = GBK", 0);
+            continue;
+        }
         if (s_page != Page::None) handleKey(vk, s_page);
     }
 
