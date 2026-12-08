@@ -1,0 +1,15 @@
+#pragma once
+#include <string>
+#include <vector>
+
+namespace util {
+// mod 数据目录：<asi 所在目录>/VehicleSave
+std::string baseDir();
+std::wstring utf8ToWide(const std::string& s);
+std::string wideToUtf8(const std::wstring& w);
+bool readFile(const std::string& utf8Path, std::string& out);
+bool writeFileAtomic(const std::string& utf8Path, const std::string& data); // .tmp + MoveFileEx
+bool ensureDir(const std::string& utf8Path);
+std::string trim(const std::string& s);
+std::string nowTimestamp();
+}
