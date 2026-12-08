@@ -75,13 +75,13 @@ inline void GET_VEHICLE_EXTRA_COLOURS(Vehicle veh, int* pearl, int* wheel) {
     if (!requireNative(0x3BC4245933A166F7)) { *pearl = 0; *wheel = 0; return; }
     invoke<Void>(0x3BC4245933A166F7, veh, pearl, wheel);
 }
-inline int GET_VEHICLE_EXTRA_COLOUR_5(Vehicle veh) { // 内饰色
-    if (!requireNative(0x7D1464D472D32136)) return 0;
-    return invoke<int>(0x7D1464D472D32136, veh);
+inline void GET_VEHICLE_EXTRA_COLOUR_5(Vehicle veh, int* color) { // 内饰色（输出指针参数）
+    if (!requireNative(0x7D1464D472D32136)) { *color = 0; return; }
+    invoke<Void>(0x7D1464D472D32136, veh, color);
 }
-inline int GET_VEHICLE_EXTRA_COLOUR_6(Vehicle veh) { // 仪表台色
-    if (!requireNative(0xB7635E80A5C31BFF)) return 0;
-    return invoke<int>(0xB7635E80A5C31BFF, veh);
+inline void GET_VEHICLE_EXTRA_COLOUR_6(Vehicle veh, int* color) { // 仪表台色（输出指针参数）
+    if (!requireNative(0xB7635E80A5C31BFF)) { *color = 0; return; }
+    invoke<Void>(0xB7635E80A5C31BFF, veh, color);
 }
 inline int GET_VEHICLE_MOD_KIT(Vehicle veh) {
     if (!requireNative(0x6325D1A044AE510D)) return 0;
@@ -187,7 +187,7 @@ inline Vehicle CREATE_VEHICLE(Hash model, float x, float y, float z, float headi
 }
 
 // ---------- world ----------
-inline BOOL GET_GROUND_Z_FOR_3D_COORD(float x, float y, float z, float* groundZ, BOOL ignoreWater) { return invoke<BOOL>(0xC906A7DAB05C8D2B, x, y, z, groundZ, ignoreWater); }
+inline BOOL GET_GROUND_Z_FOR_3D_COORD(float x, float y, float z, float* groundZ, BOOL ignoreWater) { return invoke<BOOL>(0xC906A7DAB05C8D2B, x, y, z, groundZ, ignoreWater, FALSE); }
 inline BOOL GET_WATER_HEIGHT(float x, float y, float z, float* height) { return invoke<BOOL>(0xF6829842C06AE524, x, y, z, height); }
 inline Interior GET_INTERIOR_AT_COORDS(float x, float y, float z) { return invoke<Interior>(0xB0F7F8663821D9C3, x, y, z); }
 inline void GET_MODEL_DIMENSIONS(Hash model, Vector3* minimum, Vector3* maximum) { invoke<Void>(0x03E8D3D5F549087A, model, minimum, maximum); }

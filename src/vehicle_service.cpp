@@ -109,8 +109,8 @@ bool VehicleService::capture(Vehicle veh, VehicleSnapshot& out) {
     out.colorPrimary = a; out.colorSecondary = b;
     nat::GET_VEHICLE_EXTRA_COLOURS(veh, &a, &b);
     out.pearlColor = a; out.wheelColor = b;
-    out.interiorColor = nat::GET_VEHICLE_EXTRA_COLOUR_5(veh);
-    out.dashboardColor = nat::GET_VEHICLE_EXTRA_COLOUR_6(veh);
+    nat::GET_VEHICLE_EXTRA_COLOUR_5(veh, &out.interiorColor);
+    nat::GET_VEHICLE_EXTRA_COLOUR_6(veh, &out.dashboardColor);
     out.enveffScale = nat::GET_VEHICLE_ENVEFF_SCALE(veh);
     if (vb) vlog::line("capture [3/7] colors prim=%d sec=%d pearl=%d wheel=%d int=%d dash=%d enveff=%.2f",
         out.colorPrimary, out.colorSecondary, out.pearlColor, out.wheelColor,
