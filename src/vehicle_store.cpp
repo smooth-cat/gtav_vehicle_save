@@ -26,7 +26,10 @@ bool VehicleStore::readListFile(int listId, std::vector<Entry>& out) {
             Entry entry;
             entry.id = e.value("id", 0);
             entry.name = e.value("name", std::string());
-            entry.snap = e.get<VehicleSnapshot>();
+            if (e.contains("snapshot"))
+                entry.snap = e["snapshot"].get<VehicleSnapshot>(); // 快照嵌套在 snapshot 字段下
+            else
+                entry.snap = e.get<VehicleSnapshot>(); // 兼容旧的扁平结构
             m_nextEntryId = std::max(m_nextEntryId, entry.id + 1);
             out.push_back(std::move(entry));
         }

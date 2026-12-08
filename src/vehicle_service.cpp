@@ -143,7 +143,8 @@ bool VehicleService::capture(Vehicle veh, VehicleSnapshot& out) {
         out.colorPrimary, out.colorSecondary, out.pearlColor, out.wheelColor,
         out.interiorColor, out.dashboardColor, out.enveffScale);
 
-    out.modKit = nat::GET_VEHICLE_MOD_KIT(veh);
+    int mk = nat::GET_VEHICLE_MOD_KIT(veh);
+    out.modKit = (mk == 0xFFFF || mk < 0) ? 0 : mk; // 无 kit 的车返回 65535，存默认 0
     for (int t = 0; t <= 49; t++) {
         int count = nat::GET_NUM_VEHICLE_MODS(veh, t);
         if (count <= 0) continue;
@@ -195,7 +196,9 @@ bool VehicleService::capture(Vehicle veh, VehicleSnapshot& out) {
 void VehicleService::apply(Vehicle veh, const VehicleSnapshot& s) {
     if (!veh || !nat::DOES_ENTITY_EXIST(veh)) return;
 
-    nat::SET_VEHICLE_MOD_KIT(veh, s.modKit);
+    // 无 mod kit 的车 capture 到 0xFFFF(65535)，写回前钳到默认 0
+    int modKit = (s.modKit == 0xFFFF || s.modKit < 0) ? 0 : s.modKit;
+    nat::SET_VEHICLE_MOD_KIT(veh, modKit);
     if (!s.plate.empty()) nat::SET_VEHICLE_NUMBER_PLATE_TEXT(veh, s.plate.c_str());
 
     if (s.wheelType >= 0) nat::SET_VEHICLE_WHEEL_TYPE(veh, s.wheelType);
