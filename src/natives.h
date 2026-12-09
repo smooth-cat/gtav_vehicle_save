@@ -240,4 +240,12 @@ inline BOOL GET_IS_LOADING_SCREEN_ACTIVE() { return invoke<BOOL>(0x10D0A8F259E93
 inline BOOL NETWORK_IS_SESSION_STARTED() { return invoke<BOOL>(0x9DE624D2FC4B603F); }
 inline void SET_PLAYER_CONTROL(Player player, BOOL hasControl, int flags) { invoke<Void>(0x8D32347D6D4C40A2, player, hasControl, flags); }
 
+// ---------- 输入屏蔽（菜单打开期间防误触，均只维持一帧，需每帧调用） ----------
+// index: 0=玩家控制 2=前端控制；control 27 = INPUT_PHONE（默认键 ↑ 方向键 / 滚轮按下 → 打开手机）
+inline void DISABLE_CONTROL_ACTION(int index, int control, BOOL disable) {
+    invoke<Void>(0xFE99B66D079CF6BC, index, control, disable);
+}
+// 屏蔽本帧前端响应（防 Esc 打开暂停菜单）
+inline void DISABLE_FRONTEND_THIS_FRAME() { invoke<Void>(0x6D3465A73092F0E6); }
+
 } // namespace nat

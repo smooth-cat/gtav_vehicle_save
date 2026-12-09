@@ -69,6 +69,15 @@ void scriptMainEntry() {
 
         menu::tick();
 
+        // 菜单打开期间屏蔽游戏侧对方向键/Esc 的响应（SHV 键盘 hook 无法拦截按键）：
+        // control 27 = INPUT_PHONE（↑ 方向键/滚轮按下 → 打开手机）；前端屏蔽防 Esc 进暂停菜单。
+        // DISABLE_CONTROL_ACTION/DISABLE_FRONTEND 只维持一帧，须每帧调用；菜单关闭自动恢复。
+        if (menu::isOpen()) {
+            nat::DISABLE_CONTROL_ACTION(0, 27, TRUE);
+            nat::DISABLE_CONTROL_ACTION(2, 27, TRUE);
+            nat::DISABLE_FRONTEND_THIS_FRAME();
+        }
+
         DWORD now = GetTickCount();
         Vehicle veh = currentPlayerVehicle();
 

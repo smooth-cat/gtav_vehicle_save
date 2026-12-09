@@ -192,6 +192,10 @@ identify(veh):
 - toast：`BEGIN_TEXT_COMMAND_THEFEED_POST("STRING") + ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME + END_TEXT_COMMAND_THEFEED_POST_TICKER`
 - 小地图上方载具名：`BEGIN_TEXT_COMMAND_DISPLAY_TEXT` 在 (0.035, 0.715)、font 7、scale 0.34，每帧绘制
 - 按键经 KeyRing 投递；键盘模态期间忽略菜单键；召唤（s_busy）期间暂停菜单绘制防重入
+- **输入屏蔽**（SHV keyboardHandler 只通知、拦不住按键，须游戏侧每帧屏蔽）：菜单打开期间每帧
+  `DISABLE_CONTROL_ACTION(0/2, 27)`（INPUT_PHONE，↑ 方向键/滚轮按下 → 手机）+ `DISABLE_FRONTEND_THIS_FRAME`
+  （防 Esc 弹暂停菜单）；两者只维持一帧，菜单关闭自动恢复。hash 均经 SDK natives.h 验证
+  （0xFE99B66D079CF6BC / 0x6D3465A73092F0E6），2026-12-10 实测通过
 
 ## 9. 日志
 
