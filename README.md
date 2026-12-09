@@ -1,24 +1,39 @@
 # VehicleSave — GTA5 载具持久化保存 mod
 
-单机（Story Mode）载具收藏 mod：保存当前载具的完整改装配置，随时召唤，改车王修改自动同步。详见 `plans/mvp.md`（需求）与 `plans/tech-design.md`（技术方案）。
+单机（Story Mode）载具收藏 mod：保存当前载具的完整改装配置，随时召唤，改车王修改自动同步。
+详见 `plans/mvp.md`（需求与现状）与 `plans/tech-design.md`（当前实现，含实测踩坑记录）。
 
-## 功能（MVP）
+已实测环境：**GTA V Enhanced（DX12）+ ScriptHookV 1158.13**（Legacy 理论兼容，未长期验证）。
 
-- **保存**：驾驶载具时按 F7（或菜单里点"保存当前载具"），弹出命名对话框（默认车型名，同名自动加序号），保存全套改装配置（颜色/涂装/改装件/轮毂/霓虹/轮胎烟雾/车窗贴膜/livery/车牌），不保存车况损伤
-- **召唤**：菜单列表中一键召唤到面前，驾驶位一侧朝向玩家；同一载具全游戏唯一存在（召唤会先移除旧的）；玩家正驾驶目标载具时禁止召唤
-- **改车同步**：驾驶已保存的载具进改车王改装，约 1 秒轮询同步，一改立即落盘
-- **小地图上方载具名显示**：已保存显示收藏名，未保存显示"车型名（未保存）"，可在设置里关闭
-- **多列表**：新建/切换/重命名/删除收藏列表，激活列表重启后保留
-- **按键**：F6 开关菜单，F7 保存当前载具
+## 功能
+
+- **保存**：开车时按 F7 → 游戏原生屏幕键盘命名（默认车型名，同名自动加序号）→ 全套配置立即落盘
+  （颜色/涂装/改装件/轮毂/霓虹/轮胎烟雾/车窗贴膜/livery/车牌；不存损伤）
+- **召唤**：菜单一键召唤到面前，驾驶位一侧朝向玩家；删除旧实体再生成保证全游戏唯一
+- **改车同步**：驾驶已保存载具时 1Hz 轮询，有差异立即写盘（静默）
+- **载具名显示**：小地图上方，未保存显示"车型名（未保存）"，可在菜单关闭
+- **多列表**：新建/切换/重命名/删除，激活列表重启后保留
+- **原生 UI**：trainer 风格菜单（引擎绘制，DX11/DX12 通吃），游戏原生通知作为反馈，无任何渲染 hook
+
+## 按键
+
+| 键 | 作用 |
+|---|---|
+| F6 | 开关菜单 |
+| F7 | 保存当前载具（开车时） |
+| ↑↓ / 小键盘 2、8 | 导航 |
+| Enter / 小键盘 5 | 选择 |
+| Esc / Backspace | 返回 / 关闭菜单 |
+| R / D（列表管理页） | 重命名 / 删除列表（删除需按两次 D 确认） |
 
 ## 构建
 
-依赖（脚本 `fetch_deps.cmd` 自动拉取，需联网）：
-- [Dear ImGui](https://github.com/ocornut/imgui)
-- [nlohmann/json](https://github.com/nlohmann/json)（单头文件）
-- ScriptHookV SDK 头文件 + 导入库（来自 [deepdrive-scripthookv](https://github.com/zmonoid/deepdrive-scripthookv)，仅使用其 `inc`/`lib`，**不重分发 ScriptHookV.dll 本体**）
+依赖（`fetch_deps.cmd` 自动拉取，需联网）：
+- ScriptHookV SDK 头文件与导入库（镜像仓库 deepdrive-scripthookv，仅使用 `inc`/`lib`；**不重分发 ScriptHookV.dll**）
+- nlohmann/json 单头文件（已入库 `vendor/nlohmann/json.hpp`）
+- ~~imgui~~：已不再使用（当前 UI 为原生绘制），`fetch_deps.cmd` 仍会克隆可忽略
 
-需要：Visual Studio 2022/2026（含 MSVC v143+ 工具集与 CMake）。
+需要：Visual Studio 2022/2026（MSVC v143+ + CMake）。
 
 ```
 fetch_deps.cmd
@@ -27,37 +42,40 @@ build.cmd
 
 产物：`build/VehicleSave.asi`
 
-## 安装
+## 安装（GTA V Enhanced）
 
-1. 按 [Script Hook V 官方页](http://www.dev-c.com/gtav/scripthookv/) 安装 ScriptHookV（游戏根目录放 `ScriptHookV.dll` + ASI loader，版本需匹配游戏版本）
-2. 把 `VehicleSave.asi` 复制到游戏根目录
+1. 按 [Script Hook V 官方页](http://www.dev-c.com/gtav/scripthookv/) 安装 Enhanced 版 SHV：
+   - `ScriptHookV.dll` → 游戏根目录
+   - ASI 加载器用 **`xinput1_4.dll`**（SHV 包内附带；Legacy 版才是 dinput8.dll——Enhanced 的 exe 不导入 dinput8）
+2. `VehicleSave.asi` → 游戏根目录
 3. 进 Story Mode，F6 打开菜单
 
-数据文件生成在游戏根目录 `VehicleSave/`（lists.json + lists/<id>.json + config.json），均为 UTF-8 JSON，可直接备份/编辑。
+数据文件在游戏根目录 `VehicleSave/`（UTF-8 JSON，可直接备份/编辑）；日志 `VehicleSave/vsave.log`。
 
-## 已知限制 / TODO
+## 已知限制
 
-- 自定义轮胎（customTires）标志暂未采集（capture 时恒为 false）
-- 轮毂 variation 已存储但暂无对应应用 native
-- 召唤唯一性检查基于会话内映射 + Decorator；游戏重启后世界里遗留的已保存载具依赖 Decor 是否保留
-- 菜单为键盘导航（ImGui NavEnableKeyboard），暂不支持鼠标点击
-- 未做 BattlEye 之外的完整性测试，游戏版本更新导致 native 变更时需关注 SHV 日志
+- **自定义 RGB 车漆**（改车王购买的漆）暂不支持采集/还原——召唤后颜色回退，详见 `plans/mvp.md` 已知问题 1
+- 改车王里"预览"（挑色未买）会被同步捕获；建议确认购买后再离开
+- 菜单纯键盘导航；召唤时模型加载（最多 ~3 秒）会短暂阻塞脚本
+- 载具名显示位置/字号为固定坐标（(0.035, 0.715)），不同分辨率/安全区可能需微调
+- 仅支持单机；进入线上模式自动停摆
 
 ## 目录结构
 
 ```
-plans/            需求与技术方案
-src/              mod 源码
-  natives.h       native 封装（哈希经 alloc8or Native DB 校验）
-  snapshot.h      载具快照数据结构
-  snapshot_json.* 快照 JSON 序列化
-  vehicle_store.* 多列表存储（原子写盘）
-  vehicle_service.* 采集/应用/召唤/识别/同步
-  vehicle_types.h 载具类别与召唤朝向
-  ui.*            ImGui 界面
-  script_main.cpp 脚本主循环 + 命令处理
-  dllmain.cpp     SHV 注册 / Present 回调 / 窗口消息分流
-vendor/           第三方依赖（不入库）
-build.cmd         一键构建
-fetch_deps.cmd    依赖拉取
+plans/             需求（mvp.md）与当前实现技术文档（tech-design.md）
+src/               mod 源码
+  dllmain.cpp        SHV 注册 + 键盘 hook（只投递按键）
+  script_main.cpp    脚本主循环（同步/显示/守卫）
+  native_menu.*      原生绘制菜单 + 屏幕键盘
+  vehicle_service.*  采集/应用/识别/召唤/定向查找/同步（含 SEH 保护的实体操作）
+  vehicle_store.*    多列表存储（原子写盘）
+  snapshot.h         快照结构；snapshot_json.cpp 序列化
+  vehicle_types.h    类别判定/召唤朝向/Decor 编码
+  natives.h          native 封装（哈希经 Native DB 校验；存在性检查）
+  keyring.h          键盘事件环（主线程 → 脚本线程）
+  log.* / util.*     日志 / 路径与原子写
+vendor/            SDK 头文件与 json.hpp
+build.cmd          一键构建
+fetch_deps.cmd     依赖拉取
 ```
