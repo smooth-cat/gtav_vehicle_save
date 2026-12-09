@@ -197,6 +197,30 @@ identify(veh):
   （防 Esc 弹暂停菜单）；两者只维持一帧，菜单关闭自动恢复。hash 均经 SDK natives.h 验证
   （0xFE99B66D079CF6BC / 0x6D3465A73092F0E6），2026-12-10 实测通过
 
+### 8.1 鼠标支持（M4，2026-12-10 实现并实测通过）
+
+设计原则：不碰渲染管线、不加 Win32 hook——光标位置/点击/滚轮全部经控制组 natives 读取，仍在脚本线程。
+
+| 数据 | Native（legacy 哈希，SHV 运行时翻译） | 说明 |
+|---|---|---|
+| 光标位置 | `GET_CONTROL_NORMAL(0, 239/240)` | 0..1 归一化，(0,0)=左上角，与绘制坐标系一致（无需翻转）。与 LemonUI/SHVDN 菜单库同方案 |
+| 光标显示 | `SET_MOUSE_CURSOR_THIS_FRAME()`（0xAAE7CE1D63167423，HUD 组） | 每帧调用本帧显示原生前端光标（绘制在 HUD 菜单之上）；不在 SDK natives.h 中，已加 requireNative 兜底 |
+| 左键 | `IS_DISABLED_CONTROL_JUST_PRESSED(0, 237)`（INPUT_CURSOR_ACCEPT） | 用 DISABLED 变体：控件被禁用时也能读到（严格优于普通变体，两种状态均有效） |
+| 右键 | `IS_DISABLED_CONTROL_JUST_PRESSED(0, 238)`（INPUT_CURSOR_CANCEL） | = Esc（返回/关闭） |
+| 滚轮 | `IS_DISABLED_CONTROL_JUST_PRESSED(0, 241/242)` | 241=上 242=下；移动可视窗口，并把选中行钳到可视区内 |
+
+- **命中测试与绘制共用同一布局函数**（`getLayout`）：面板几何常量 + 行区矩形一致，杜绝绘制/命中错位；
+  悬停即高亮（改 s_sel，与键盘导航共用一套绘制）；点击落在行上 = 与 Enter 等效走 `activateItem`，点面板外忽略
+- **配套输入屏蔽**（在 M2.7 基础上扩展，均只维持一帧）：鼠标左/右键在菜单外是开枪/瞄准（24 INPUT_ATTACK /
+  25 INPUT_AIM）、移动是视角（1/2 INPUT_LOOK_LR/UD）、近战左键（142）、车载滚轮切枪（99/100）、
+  飞机/乘员右键（331/91）——屏蔽不影响我们读取（DISABLED 变体绕过禁用状态）
+- 滚轮滚动与 ↑↓ 键共用选中/可视窗口钳位逻辑（`getLayout` 内统一处理）
+- 屏幕键盘模态、召唤 busy 期间跳过鼠标处理
+- **实测（Enhanced，2026-12-10）**：原生光标正常显示（0xAAE7CE1D63167423 无缺失告警）、悬停/左键/滚轮/右键均正常、
+  菜单外点击不再误触射击/瞄准/视角，vsave.log 全程零异常
+- 回退方案（未启用，留存）：若将来某版本原生光标不显示，可在 (239/240) 坐标 DRAW_RECT 自绘 8×14px
+  白色小方块+黑边，位置数据来源不变，仅替换显示层
+
 ## 9. 日志
 
 `vsave.log`：追加模式，每条带毫秒时间戳并 flush。覆盖：dll attach/detach、SHV 导出探测、脚本启动、存储加载摘要、按键、每条命令、保存 capture 7 组、召唤 8 步（verbose）、findOld、toast、native 缺失告警。
@@ -222,6 +246,7 @@ identify(veh):
 2. LSC 预览门控（位置启发式：门店坐标表 + 店内暂停提交）——**与实时保存语义冲突**：玩家完全可能开出改车王后立即关游戏，门控的延迟提交会丢数据；2.5s 去抖已缓解快速浏览场景，保留现状
 3. enveff 量化——游戏内部已按 1/255 精度存储（实测 SET→GET 回读一致），diff 噪音可忽略
 
-4. util.cpp 中 `utf8ToGame/gameToUtf8` 已弃用未删除；`fetch_deps.cmd` 仍克隆已不再使用的 imgui（可精简）
+4. util.cpp 中 `utf8ToGame/gameToUtf8` 已弃用未删除；`fetch_deps.cmd` 仍克隆已不再使用的 imgui（可精简）；
+   vsave.log 在游戏重启后追加的段落开头带 UTF-8 BOM（纯外观，不影响解析，待顺手修）
 
 **低优先（已降级，2026-12-10）**：自动恢复/上车收养（车型+车牌）——仅在使用"收藏真实世界车辆"场景有价值；当前召唤流不依赖跨会话识别（召唤车为任务实体，重启即消失，实测召唤→还原链路正确），暂缓。若将来开始收藏真实世界车辆再加回。

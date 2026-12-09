@@ -71,10 +71,22 @@ void scriptMainEntry() {
 
         // 菜单打开期间屏蔽游戏侧对方向键/Esc 的响应（SHV 键盘 hook 无法拦截按键）：
         // control 27 = INPUT_PHONE（↑ 方向键/滚轮按下 → 打开手机）；前端屏蔽防 Esc 进暂停菜单。
+        // 鼠标支持配套：左/右键在菜单外是开枪(24)/瞄准(25)，移动是视角(1/2)，近战左键(142)，
+        // 车载滚轮切枪(99/100)，飞机/乘员右键(331/91)。
         // DISABLE_CONTROL_ACTION/DISABLE_FRONTEND 只维持一帧，须每帧调用；菜单关闭自动恢复。
+        // 我们的读取走 DISABLED 变体（IS_DISABLED_CONTROL_JUST_PRESSED），被禁用也能读到。
         if (menu::isOpen()) {
             nat::DISABLE_CONTROL_ACTION(0, 27, TRUE);
             nat::DISABLE_CONTROL_ACTION(2, 27, TRUE);
+            nat::DISABLE_CONTROL_ACTION(0, 1, TRUE);    // INPUT_LOOK_LR（鼠标视角）
+            nat::DISABLE_CONTROL_ACTION(0, 2, TRUE);    // INPUT_LOOK_UD
+            nat::DISABLE_CONTROL_ACTION(0, 24, TRUE);   // INPUT_ATTACK（鼠标左键开枪）
+            nat::DISABLE_CONTROL_ACTION(0, 25, TRUE);   // INPUT_AIM（鼠标右键瞄准）
+            nat::DISABLE_CONTROL_ACTION(0, 99, TRUE);   // INPUT_VEH_SELECT_NEXT_WEAPON（滚轮上）
+            nat::DISABLE_CONTROL_ACTION(0, 100, TRUE);  // INPUT_VEH_SELECT_PREV_WEAPON（滚轮下）
+            nat::DISABLE_CONTROL_ACTION(0, 142, TRUE);  // INPUT_MELEE_ATTACK_ALTERNATE（鼠标左键）
+            nat::DISABLE_CONTROL_ACTION(0, 331, TRUE);  // INPUT_VEH_FLY_ATTACK2（右键）
+            nat::DISABLE_CONTROL_ACTION(0, 91, TRUE);   // INPUT_VEH_PASSENGER_AIM（右键）
             nat::DISABLE_FRONTEND_THIS_FRAME();
         }
 

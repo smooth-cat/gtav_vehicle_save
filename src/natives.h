@@ -248,4 +248,15 @@ inline void DISABLE_CONTROL_ACTION(int index, int control, BOOL disable) {
 // 屏蔽本帧前端响应（防 Esc 打开暂停菜单）
 inline void DISABLE_FRONTEND_THIS_FRAME() { invoke<Void>(0x6D3465A73092F0E6); }
 
+// ---------- 鼠标输入（菜单鼠标支持，组 0 = 玩家控制组） ----------
+// control 237=INPUT_CURSOR_ACCEPT(左键) 238=INPUT_CURSOR_CANCEL(右键)
+//         239/240=INPUT_CURSOR_X/Y(0..1 绝对位置, (0,0)=左上) 241/242=滚轮上/下
+// 光标位置读普通变体即可（LemonUI 同方案）；点击/滚轮读 DISABLED 变体——
+// 控件被禁用时也有效，严格优于普通变体（两种状态下都返回真实输入）
+inline float GET_CONTROL_NORMAL(int index, int control) { return invoke<float>(0xEC3C9B8D5327B563, index, control); }
+inline BOOL IS_DISABLED_CONTROL_JUST_PRESSED(int index, int control) { return invoke<BOOL>(0x91AEF906BCA88877, index, control); }
+// 本帧显示原生前端光标（HUD 组；前端层绘制在 HUD 之上，不叠加我们的菜单画面）。
+// 不在 SDK natives.h 中，哈希来自 alloc8or Native DB；冷门 native 按 requireNative 兜底
+inline void SET_MOUSE_CURSOR_THIS_FRAME() { if (requireNative(0xAAE7CE1D63167423)) invoke<Void>(0xAAE7CE1D63167423); }
+
 } // namespace nat

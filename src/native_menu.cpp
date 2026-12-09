@@ -139,6 +139,34 @@ static std::vector<Item> buildItems(Page page) {
     return items;
 }
 
+// ---------- 布局（绘制与鼠标命中测试共用，杜绝两套坐标错位） ----------
+static const float kPanelX = 0.115f, kPanelY = 0.07f, kPanelW = 0.17f;
+static const float kRowH = 0.032f, kTitleH = 0.038f, kFooterH = 0.032f, kTopGap = 0.06f;
+static const int kMaxRows = 10;
+
+struct Layout {
+    std::vector<Item> items;
+    int visible = 0;   // 当前可视行数
+    float rowsTop = 0; // 首行上沿（屏幕坐标）
+};
+
+// 构建 items 并统一做选中/可视窗口钳位（键盘导航、滚轮、悬停共用）
+static Layout getLayout(Page page) {
+    Layout l;
+    l.items = buildItems(page);
+    int size = (int)l.items.size();
+    if (size == 0) return l;
+    if (s_sel >= size) s_sel = size - 1;
+    if (s_offset > s_sel) s_offset = s_sel;
+    if (s_offset + kMaxRows <= s_sel) s_offset = s_sel - kMaxRows + 1;
+    if (s_offset < 0) s_offset = 0;
+    int visible = size - s_offset;
+    if (visible > kMaxRows) visible = kMaxRows;
+    l.visible = visible;
+    l.rowsTop = kPanelY + kTopGap + kTitleH;
+    return l;
+}
+
 static void setPage(Page p) { s_page = p; s_sel = 0; s_offset = 0; s_listDeleteConfirm = -1; }
 
 static void activateItem(Page page, const Item& it) {
@@ -255,44 +283,85 @@ static void drawText(float x, float y, const std::string& utf8, float scale, int
 
 static void drawMenu() {
     Page page = s_page;
-    std::vector<Item> items = buildItems(page);
-    if (items.empty()) return;
-    if (s_sel >= (int)items.size()) s_sel = (int)items.size() - 1;
-    if (s_offset > s_sel) s_offset = s_sel;
-    const int kMaxRows = 10;
-    if (s_offset + kMaxRows <= s_sel) s_offset = s_sel - kMaxRows + 1;
-    if (s_offset < 0) s_offset = 0;
-
-    const float x = 0.115f, y = 0.07f, w = 0.17f, rowH = 0.032f, titleH = 0.038f, footerH = 0.032f;
-    int visible = (int)items.size() - s_offset;
-    if (visible > kMaxRows) visible = kMaxRows;
-    float totalH = titleH + visible * rowH + footerH;
+    Layout l = getLayout(page);
+    if (l.items.empty()) return;
+    int visible = l.visible;
+    float totalH = kTitleH + visible * kRowH + kFooterH;
 
     // 面板
-    nat::DRAW_RECT(x + w / 2, y + 0.06f + totalH / 2, w, totalH, 15, 15, 15, 210, FALSE);
+    nat::DRAW_RECT(kPanelX + kPanelW / 2, kPanelY + kTopGap + totalH / 2, kPanelW, totalH, 15, 15, 15, 210, FALSE);
     // 标题栏
-    nat::DRAW_RECT(x + w / 2, y + 0.06f + titleH / 2, w, titleH, 40, 90, 200, 235, FALSE);
+    nat::DRAW_RECT(kPanelX + kPanelW / 2, kPanelY + kTopGap + kTitleH / 2, kPanelW, kTitleH, 40, 90, 200, 235, FALSE);
     const char* title = page == Page::Main ? "载具收藏" : page == Page::Lists ? "列表管理" : "载具操作";
-    drawText(x + w / 2, y + 0.06f + titleH / 2 - 0.012f, title, 0.36f, 255, 255, 255, true);
+    drawText(kPanelX + kPanelW / 2, kPanelY + kTopGap + kTitleH / 2 - 0.012f, title, 0.36f, 255, 255, 255, true);
 
     for (int i = 0; i < visible; i++) {
         int idx = s_offset + i;
-        float rowTop = y + 0.06f + titleH + i * rowH;
+        float rowTop = l.rowsTop + i * kRowH;
         if (idx == s_sel)
-            nat::DRAW_RECT(x + w / 2, rowTop + rowH / 2, w, rowH, 60, 130, 240, 130, FALSE);
-        Item& it = items[idx];
+            nat::DRAW_RECT(kPanelX + kPanelW / 2, rowTop + kRowH / 2, kPanelW, kRowH, 60, 130, 240, 130, FALSE);
+        Item& it = l.items[idx];
         std::string line = it.text + (it.sub.empty() ? "" : ("  " + it.sub));
-        drawText(x + 0.004f, rowTop + 0.004f, line, 0.31f, 235, 235, 235);
+        drawText(kPanelX + 0.004f, rowTop + 0.004f, line, 0.31f, 235, 235, 235);
     }
 
     // 页脚提示
-    float footTop = y + 0.06f + titleH + visible * rowH;
-    nat::DRAW_RECT(x + w / 2, footTop + footerH / 2, w, footerH, 25, 25, 25, 220, FALSE);
+    float footTop = l.rowsTop + visible * kRowH;
+    nat::DRAW_RECT(kPanelX + kPanelW / 2, footTop + kFooterH / 2, kPanelW, kFooterH, 25, 25, 25, 220, FALSE);
     const char* hint =
-        page == Page::Main ? "Enter=选择 F7=保存 Esc=关闭" :
-        page == Page::Lists ? "Enter=当前 R=重命名 D=删除" :
-        "Enter=选择  Esc=返回";
-    drawText(x + w / 2, footTop + 0.006f, hint, 0.27f, 180, 180, 180, true);
+        page == Page::Main ? "左键=选择 滚轮=滚动 右键=关闭" :
+        page == Page::Lists ? "左键=选择 R=重命名 D=删除 右键=返回" :
+        "左键=选择 右键=返回";
+    drawText(kPanelX + kPanelW / 2, footTop + 0.006f, hint, 0.27f, 180, 180, 180, true);
+
+    // 鼠标支持：本帧显示原生光标（前端层，绘制在 HUD 菜单之上）
+    nat::SET_MOUSE_CURSOR_THIS_FRAME();
+}
+
+// ---------- 鼠标（控制组 0：237 左键 / 238 右键 / 239-240 光标XY / 241-242 滚轮） ----------
+static void updateMouse(Page page) {
+    // 滚轮：移动可视窗口，并把选中行钳回可视区（与键盘导航共用 getLayout 钳位兜底）
+    bool wheelUp = nat::IS_DISABLED_CONTROL_JUST_PRESSED(0, 241) && s_offset > 0;
+    int itemCount = (int)buildItems(page).size();
+    bool wheelDown = nat::IS_DISABLED_CONTROL_JUST_PRESSED(0, 242) && s_offset + kMaxRows < itemCount;
+    if (wheelUp) s_offset--;
+    if (wheelDown) s_offset++;
+    if (wheelUp || wheelDown) {
+        if (s_sel < s_offset) s_sel = s_offset;
+        if (s_sel > s_offset + kMaxRows - 1) s_sel = s_offset + kMaxRows - 1;
+    }
+
+    Layout l = getLayout(page);
+    if (l.items.empty()) return;
+    float mx = nat::GET_CONTROL_NORMAL(0, 239);
+    float my = nat::GET_CONTROL_NORMAL(0, 240);
+
+    // 光标是否落在行区内
+    bool inRows = mx >= kPanelX && mx <= kPanelX + kPanelW &&
+                  my >= l.rowsTop && my < l.rowsTop + l.visible * kRowH;
+
+    // 悬停 = 高亮选中该行（与键盘高亮同一 s_sel，一套绘制）
+    if (inRows) {
+        int idx = s_offset + (int)((my - l.rowsTop) / kRowH);
+        if (idx < (int)l.items.size() && idx != s_sel) {
+            s_sel = idx;
+            s_listDeleteConfirm = -1;
+        }
+    }
+
+    // 左键 = 选择（与 Enter 等效；点在行上才触发，面板外忽略）
+    if (nat::IS_DISABLED_CONTROL_JUST_PRESSED(0, 237)) {
+        if (inRows) {
+            int idx = s_offset + (int)((my - l.rowsTop) / kRowH);
+            if (idx < (int)l.items.size()) activateItem(page, l.items[idx]);
+        }
+        return;
+    }
+    // 右键 = Esc（返回上一页 / 关闭菜单）
+    if (nat::IS_DISABLED_CONTROL_JUST_PRESSED(0, 238)) {
+        if (page == Page::Main) setPage(Page::None);
+        else setPage(Page::Main);
+    }
 }
 
 // ---------- 每帧 tick ----------
@@ -325,6 +394,8 @@ void menu::tick() {
         if (s_page != Page::None) handleKey(vk, s_page);
     }
 
-    if (s_page != Page::None && s_kb == Kb::None && !s_busy)
+    if (s_page != Page::None && s_kb == Kb::None && !s_busy) {
+        updateMouse(s_page); // 鼠标：悬停/滚轮/点击（可能改 s_sel/s_offset 或激活条目）
         drawMenu();
+    }
 }
