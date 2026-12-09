@@ -4,6 +4,7 @@
 #include "vehicle_store.h"
 #include <unordered_map>
 #include <string>
+#include <vector>
 
 // 核心业务：快照采集/应用、会话内唯一性识别、召唤、改车同步
 // 所有方法只能在 ScriptHookV 脚本线程调用（内部走 natives）
@@ -33,13 +34,37 @@ public:
     // 返回 true = 找到并已删除；false = 没找到
     bool findAndRemoveOld(VehicleStore& store, int entryId);
 
-    // 改车王同步轮询：在驾驶已识别载具时调用，有差异则更新存储并写盘
-    // 返回 true 表示发生了同步写盘
+    // 改车王同步轮询：在驾驶已识别载具时调用（1Hz）。
+    // 变化需连续稳定约 2.5s 才提交（去抖，过滤改车王过渡态/预览色）。
+    // 返回 true 表示"快照已提交且写盘成功"（写盘失败由 store 脏标记 + 主循环重试兜底）
     bool syncIfChanged(VehicleStore& store, Vehicle veh, int entryId);
 
+    // 下车后补采：改车王出场瞬间可能还在过渡（还原→逐项应用购买项），
+    // 玩家离开载具后安排延迟回读，兜住"最后修改在离开后才生效"的竞态
+    void scheduleExitChecks(Vehicle veh, int entryId);
+    void tickDeferred(VehicleStore& store);   // 主循环每帧调用
+
 private:
+    // 去抖核心：采集 + 稳定判定 + 提交落盘（不做位置更新）
+    bool syncDebounced(VehicleStore& store, Vehicle veh, int entryId);
+
+    struct PendingSync {
+        bool valid = false;
+        int entryId = 0;
+        VehicleSnapshot snap;    // 候选快照（须连续稳定才提交）
+        DWORD since = 0;
+    };
+    struct DeferredCheck {
+        Vehicle veh = 0;
+        int entryId = 0;
+        int nextStage = 0;
+        DWORD due[3] = { 0, 0, 0 }; // +2s / +6s / +12s
+    };
+
     std::unordered_map<int, int> m_entityToEntry; // vehicle handle -> entryId
     std::unordered_map<int, int> m_entryToEntity; // entryId -> vehicle handle
+    PendingSync m_pending;
+    std::vector<DeferredCheck> m_deferred;
 };
 
 extern VehicleService g_service;

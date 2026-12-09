@@ -3,8 +3,12 @@
 #include "main.h"       // ScriptHookV SDK
 #include "keyring.h"
 #include "log.h"
+#include "vehicle_store.h"
 
 KeyRing g_keys;
+
+// script_main.cpp 中的全局存储
+extern VehicleStore g_store;
 
 void scriptMainEntry();  // script_main.cpp
 
@@ -28,6 +32,11 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID /*reserved*/) {
     } else if (reason == DLL_PROCESS_DETACH) {
         vlog::line("dll detach");
         keyboardHandlerUnregister(KeyboardHandlerProc);
+        // 最后一搏：把尚未写盘的数据落盘（纯文件 IO，不碰 native）
+        if (g_store.isDirty()) {
+            bool ok = g_store.flushActive();
+            vlog::line("detach final flush: %s", ok ? "ok" : "FAILED (data may be lost)");
+        }
     }
     return TRUE;
 }

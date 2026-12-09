@@ -18,7 +18,10 @@ public:
     struct ListMeta { int id = 0; std::string name; std::string created; };
 
     bool load();                    // 全量加载（lists.json + config.json + 激活列表）
-    void flushActive();             // 写回当前列表文件
+    bool flushActive();             // 写回当前列表文件；失败时置脏标记（isDirty）
+    bool isDirty() const { return m_dirty; }
+    // 刚切换到兜底目录时置位一次（UI 层消费后弹提示）
+    bool consumeFallbackNotice() { bool v = m_fallbackNotice; m_fallbackNotice = false; return v; }
 
     // 条目（针对当前激活列表）
     std::vector<Entry>& entries() { return m_entries; }
@@ -40,12 +43,16 @@ public:
     bool deleteList(int id);
     bool renameList(int id, const std::string& name);
 
+    // 兜底目录感知（%LOCALAPPDATA%）
+    std::string listFilePath(int id) const;
+
 private:
-    std::string basePath() const;   // <游戏目录>/VehicleSave
+    std::string basePath() const;   // 当前数据目录（主目录或兜底目录）
     bool writeListFile(int listId, const std::vector<Entry>& entries);
     bool readListFile(int listId, std::vector<Entry>& out);
     bool writeIndex();
     bool writeConfig();
+    void trySwitchToFallback();     // 主目录连续写失败 → 切到 %LOCALAPPDATA% 并复制数据
 
     std::vector<Entry> m_entries;
     std::vector<ListMeta> m_lists;
@@ -53,4 +60,10 @@ private:
     int m_nextEntryId = 1;
     int m_nextListId = 1;
     bool m_nameDisplay = true;
+
+    bool m_dirty = false;           // 上次 flush 失败，待重试
+    int m_consecWriteFail = 0;      // 连续写失败次数（触发兜底切换）
+    bool m_fallbackActive = false;  // 是否已切换到 %LOCALAPPDATA% 兜底目录
+    std::string m_fallbackDir;      // 兜底目录完整路径
+    bool m_fallbackNotice = false;  // 待 UI 提示"已切换兜底目录"
 };

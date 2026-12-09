@@ -40,6 +40,87 @@ static const int kDecorType = 2; // int
 
 // ---------- helpers ----------
 
+// verbose 模式下逐字段打印两份快照的差异（诊断 apply/capture 非幂等、同步异常）
+static void logDiff(const char* tag, const VehicleSnapshot& a, const VehicleSnapshot& b) {
+    if (!vlog::verbose()) return;
+    if (a.modelHash != b.modelHash)
+        vlog::line("diff[%s] modelHash %08llx -> %08llx", tag,
+            (unsigned long long)a.modelHash, (unsigned long long)b.modelHash);
+    if (a.plate != b.plate)
+        vlog::line("diff[%s] plate '%s' -> '%s'", tag, a.plate.c_str(), b.plate.c_str());
+    if (a.vehicleClass != b.vehicleClass)
+        vlog::line("diff[%s] class %d -> %d", tag, a.vehicleClass, b.vehicleClass);
+    if (a.colorPrimary != b.colorPrimary)
+        vlog::line("diff[%s] colorPrimary %d -> %d", tag, a.colorPrimary, b.colorPrimary);
+    if (a.colorSecondary != b.colorSecondary)
+        vlog::line("diff[%s] colorSecondary %d -> %d", tag, a.colorSecondary, b.colorSecondary);
+    if (a.pearlColor != b.pearlColor)
+        vlog::line("diff[%s] pearl %d -> %d", tag, a.pearlColor, b.pearlColor);
+    if (a.wheelColor != b.wheelColor)
+        vlog::line("diff[%s] wheelColor %d -> %d", tag, a.wheelColor, b.wheelColor);
+    if (a.interiorColor != b.interiorColor)
+        vlog::line("diff[%s] interior %d -> %d", tag, a.interiorColor, b.interiorColor);
+    if (a.dashboardColor != b.dashboardColor)
+        vlog::line("diff[%s] dashboard %d -> %d", tag, a.dashboardColor, b.dashboardColor);
+    if (a.enveffScale != b.enveffScale)
+        vlog::line("diff[%s] enveff %.6f -> %.6f", tag, a.enveffScale, b.enveffScale);
+    if (a.modKit != b.modKit)
+        vlog::line("diff[%s] modKit %d -> %d", tag, a.modKit, b.modKit);
+    {
+        std::map<int, int> au = a.mods, bu = b.mods;
+        for (auto& kv : au) bu[kv.first];
+        for (auto& kv : bu) au[kv.first];
+        for (auto& kv : au)
+            if (au[kv.first] != bu[kv.first])
+                vlog::line("diff[%s] mods[%d] %d -> %d", tag, kv.first, au[kv.first], bu[kv.first]);
+    }
+    {
+        std::map<int, int> au = a.modVariation, bu = b.modVariation;
+        for (auto& kv : au) bu[kv.first];
+        for (auto& kv : bu) au[kv.first];
+        for (auto& kv : au)
+            if (au[kv.first] != bu[kv.first])
+                vlog::line("diff[%s] modVariation[%d] %d -> %d", tag, kv.first,
+                    au[kv.first], bu[kv.first]);
+    }
+    {
+        std::map<int, bool> au = a.extras, bu = b.extras;
+        for (auto& kv : au) bu[kv.first];
+        for (auto& kv : bu) au[kv.first];
+        for (auto& kv : au)
+            if (au[kv.first] != bu[kv.first])
+                vlog::line("diff[%s] extras[%d] %d -> %d", tag, kv.first,
+                    (int)au[kv.first], (int)bu[kv.first]);
+    }
+    if (a.wheelType != b.wheelType)
+        vlog::line("diff[%s] wheelType %d -> %d", tag, a.wheelType, b.wheelType);
+    if (a.customTires != b.customTires)
+        vlog::line("diff[%s] customTires %d -> %d", tag, (int)a.customTires, (int)b.customTires);
+    if (a.bulletproofTires != b.bulletproofTires)
+        vlog::line("diff[%s] bulletproof %d -> %d", tag, (int)a.bulletproofTires, (int)b.bulletproofTires);
+    if (a.smokeR != b.smokeR || a.smokeG != b.smokeG || a.smokeB != b.smokeB)
+        vlog::line("diff[%s] smokeColor (%d,%d,%d) -> (%d,%d,%d)", tag,
+            a.smokeR, a.smokeG, a.smokeB, b.smokeR, b.smokeG, b.smokeB);
+    if (a.smokeEnabled != b.smokeEnabled)
+        vlog::line("diff[%s] smokeEnabled %d -> %d", tag, (int)a.smokeEnabled, (int)b.smokeEnabled);
+    for (int i = 0; i < 4; i++)
+        if (a.neon[i] != b.neon[i])
+            vlog::line("diff[%s] neon[%d] %d -> %d", tag, i, (int)a.neon[i], (int)b.neon[i]);
+    if (a.neonR != b.neonR || a.neonG != b.neonG || a.neonB != b.neonB)
+        vlog::line("diff[%s] neonColor (%d,%d,%d) -> (%d,%d,%d)", tag,
+            a.neonR, a.neonG, a.neonB, b.neonR, b.neonG, b.neonB);
+    if (a.xenon != b.xenon)
+        vlog::line("diff[%s] xenon %d -> %d", tag, (int)a.xenon, (int)b.xenon);
+    if (a.turbo != b.turbo)
+        vlog::line("diff[%s] turbo %d -> %d", tag, (int)a.turbo, (int)b.turbo);
+    if (a.windowTint != b.windowTint)
+        vlog::line("diff[%s] windowTint %d -> %d", tag, a.windowTint, b.windowTint);
+    if (a.livery != b.livery)
+        vlog::line("diff[%s] livery %d -> %d", tag, a.livery, b.livery);
+    if (a.livery2 != b.livery2)
+        vlog::line("diff[%s] livery2 %d -> %d", tag, a.livery2, b.livery2);
+}
+
 Vehicle currentPlayerVehicle() {
     Ped ped = nat::GET_PLAYER_PED(nat::PLAYER_ID());
     if (!ped || !nat::DOES_ENTITY_EXIST(ped)) return 0;
@@ -99,6 +180,8 @@ void VehicleService::ensureBound(Vehicle veh, int entryId) {
 void VehicleService::clearIdentity() {
     m_entityToEntry.clear();
     m_entryToEntity.clear();
+    m_pending.valid = false;
+    m_deferred.clear();
 }
 
 void VehicleService::cleanupDead() {
@@ -152,6 +235,7 @@ bool VehicleService::capture(Vehicle veh, VehicleSnapshot& out) {
         if (t == 23 || t == 24) { // 轮毂/后轮 variation
             if (nat::GET_VEHICLE_MOD_VARIATION(veh, t)) out.modVariation[t] = 1;
         }
+        if (t == 23) out.customTires = nat::GET_VEHICLE_MOD_VARIATION(veh, t) != 0; // 轮胎 variation 标志即"自定义胎纹"
     }
     if (vb) vlog::line("capture [4/7] modkit=%d mods=%d", out.modKit, (int)out.mods.size());
 
@@ -350,6 +434,19 @@ bool VehicleService::summon(VehicleStore& store, int entryId, std::string& err) 
     nat::SET_VEHICLE_DOORS_LOCKED(veh, 1); // 1 = 解锁
     bind(veh, entryId);
 
+    // 归一化：立即回读消除 apply/capture 非幂等差异，
+    // 避免上车即弹"已同步"伪 toast，也防止把假差异反复写盘
+    {
+        VehicleSnapshot norm;
+        if (capture(veh, norm) && !(norm == entry->snap)) {
+            logDiff("summon", entry->snap, norm);
+            for (auto& e : store.entries())
+                if (e.id == entryId) { e.snap = norm; break; }
+            if (!store.flushActive())
+                vlog::line("summon: normalized snapshot flush FAILED (dirty, will retry)");
+        }
+    }
+
     nat::SET_MODEL_AS_NO_LONGER_NEEDED(model);
     vlog::line("summon [8/8] done");
     vlog::setVerbose(false);
@@ -358,25 +455,76 @@ bool VehicleService::summon(VehicleStore& store, int entryId, std::string& err) 
 
 // ---------- sync ----------
 
-bool VehicleService::syncIfChanged(VehicleStore& store, Vehicle veh, int entryId) {
+// 去抖核心：采集当前载具快照，与存储比对；变化须连续稳定 kStableMs 才提交落盘。
+// 目的：不保存改车王出场过渡态/预览色等瞬态数据，只落最终稳定状态。
+static const DWORD kStableMs = 2500;
+
+bool VehicleService::syncDebounced(VehicleStore& store, Vehicle veh, int entryId) {
     VehicleStore::Entry* entry = nullptr;
     for (auto& e : store.entries()) if (e.id == entryId) { entry = &e; break; }
-    if (!entry) return false;
-
-    // 最后已知位置：随 1Hz 同步更新（内存），落盘交给 flush 时机
-    {
-        Vector3 p = nat::GET_ENTITY_COORDS(veh, FALSE);
-        entry->lastX = p.x; entry->lastY = p.y; entry->lastZ = p.z;
-        entry->lastValid = true;
-    }
+    if (!entry) { m_pending.valid = false; return false; }
 
     VehicleSnapshot cur;
     if (!capture(veh, cur)) return false;
-    if (cur == entry->snap) return false;
+    if (cur == entry->snap) { m_pending.valid = false; return false; } // 与存储一致，清除候选
 
+    DWORD now = GetTickCount();
+    if (!m_pending.valid || m_pending.entryId != entryId || !(cur == m_pending.snap)) {
+        m_pending.valid = true;
+        m_pending.entryId = entryId;
+        m_pending.snap = cur;
+        m_pending.since = now;
+        return false;
+    }
+    if (now - m_pending.since < kStableMs) return false; // 候选尚未稳定
+
+    // 提交
     entry->snap = cur;
-    store.flushActive();
-    return true;
+    m_pending.valid = false;
+    if (store.flushActive()) return true;
+    // 写盘失败：store 已置脏标记，主循环每秒重试；此处不报"已同步"
+    vlog::line("sync: snapshot committed but flush FAILED (dirty, will retry)");
+    return false;
+}
+
+bool VehicleService::syncIfChanged(VehicleStore& store, Vehicle veh, int entryId) {
+    // 最后已知位置：随 1Hz 同步更新（内存），落盘交给 flush 时机
+    for (auto& e : store.entries())
+        if (e.id == entryId) {
+            Vector3 p = nat::GET_ENTITY_COORDS(veh, FALSE);
+            e.lastX = p.x; e.lastY = p.y; e.lastZ = p.z;
+            e.lastValid = true;
+            break;
+        }
+    return syncDebounced(store, veh, entryId);
+}
+
+// ---------- 下车后补采 ----------
+
+void VehicleService::scheduleExitChecks(Vehicle veh, int entryId) {
+    // 同一载具重复下车时重置
+    for (auto it = m_deferred.begin(); it != m_deferred.end(); ++it)
+        if (it->veh == (int)veh) { m_deferred.erase(it); break; }
+    DeferredCheck d;
+    d.veh = (int)veh;
+    d.entryId = entryId;
+    d.nextStage = 0;
+    DWORD now = GetTickCount();
+    d.due[0] = now + 2000;
+    d.due[1] = now + 6000;
+    d.due[2] = now + 12000;
+    m_deferred.push_back(d);
+}
+
+void VehicleService::tickDeferred(VehicleStore& store) {
+    DWORD now = GetTickCount();
+    for (auto it = m_deferred.begin(); it != m_deferred.end();) {
+        if (!nat::DOES_ENTITY_EXIST((Entity)it->veh)) { it = m_deferred.erase(it); continue; }
+        if (now < it->due[it->nextStage]) { ++it; continue; }
+        syncDebounced(store, (Vehicle)it->veh, it->entryId);
+        if (++it->nextStage >= 3) it = m_deferred.erase(it);
+        else ++it;
+    }
 }
 
 void VehicleService::updateLastSeen(VehicleStore& store, Vehicle veh, int entryId, bool flush) {

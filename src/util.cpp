@@ -1,4 +1,5 @@
 #include "util.h"
+#include "log.h"
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <shlwapi.h>
@@ -66,6 +67,13 @@ std::string gameToUtf8(const std::string& s) {
 
 std::string baseDir() { return baseDirUtf8(); }
 
+std::string localAppDataDir() {
+    wchar_t buf[MAX_PATH] = {};
+    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", buf, MAX_PATH);
+    if (n <= 0 || n >= MAX_PATH) return {};
+    return wideToUtf8(buf);
+}
+
 bool readFile(const std::string& utf8Path, std::string& out) {
     std::ifstream f(utf8ToWide(utf8Path), std::ios::binary);
     if (!f) return false;
@@ -80,11 +88,28 @@ bool writeFileAtomic(const std::string& utf8Path, const std::string& data) {
     std::wstring tmp = wpath + L".tmp";
     {
         std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-        if (!f) return false;
+        if (!f) {
+            vlog::line("writeFileAtomic FAIL(step=tmp open) path=%s err=%lu",
+                utf8Path.c_str(), (unsigned long)GetLastError());
+            return false;
+        }
         f.write(data.data(), (std::streamsize)data.size());
-        if (!f.good()) { f.close(); DeleteFileW(tmp.c_str()); return false; }
+        f.flush();
+        if (!f.good()) {
+            vlog::line("writeFileAtomic FAIL(step=tmp write) path=%s", utf8Path.c_str());
+            f.close();
+            DeleteFileW(tmp.c_str());
+            return false;
+        }
     }
     if (!MoveFileExW(tmp.c_str(), wpath.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        unsigned long err = GetLastError();
+        // err=5(ACCESS_DENIED) 且 tmp 写入成功：多半是目标文件被其他程序占用（如编辑器正开着该文件）
+        if (err == 5)
+            vlog::line("writeFileAtomic FAIL(step=move) path=%s err=5 (目标可能被其他程序占用：请关闭正在查看此文件的编辑器/工具)",
+                utf8Path.c_str());
+        else
+            vlog::line("writeFileAtomic FAIL(step=move) path=%s err=%lu", utf8Path.c_str(), err);
         DeleteFileW(tmp.c_str());
         return false;
     }

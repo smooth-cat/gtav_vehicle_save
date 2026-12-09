@@ -59,7 +59,7 @@ void scriptMainEntry() {
     vlog::line("store loaded: lists=%d active=%d entries=%d",
         (int)g_store.lists().size(), g_store.activeListId(), (int)g_store.entries().size());
 
-    DWORD lastCleanup = 0, lastSync = 0;
+    DWORD lastCleanup = 0, lastSync = 0, lastFlushRetry = 0;
     Vehicle prevVeh = 0;
 
     while (true) {
@@ -72,7 +72,17 @@ void scriptMainEntry() {
         DWORD now = GetTickCount();
         Vehicle veh = currentPlayerVehicle();
 
+        // 上次落盘失败时每秒重试一次（成功后提示，与常规同步区分）
+        if (g_store.isDirty() && now - lastFlushRetry > 1000) {
+            lastFlushRetry = now;
+            if (g_store.flushActive()) showToast("载具数据已补写保存", 1);
+        }
+        // 兜底目录切换提示（一次）
+        if (g_store.consumeFallbackNotice())
+            showToast("主目录写入被拒绝，数据改存到 %LOCALAPPDATA%\\VehicleSave", 2);
+
         if (now - lastCleanup > 500) { lastCleanup = now; g_service.cleanupDead(); }
+        g_service.tickDeferred(g_store);
 
         if (veh) {
             int id = g_service.identify(veh);
@@ -85,11 +95,13 @@ void scriptMainEntry() {
                 }
             }
         }
-        // 离开载具时落盘"最后已知位置"
+        // 离开载具时：落盘"最后已知位置"，并安排延迟补采（兜改车王出场过渡态）
         if (prevVeh && !veh) {
             int pid = g_service.identify(prevVeh);
-            if (pid && g_store.findById(pid))
+            if (pid && g_store.findById(pid)) {
                 g_service.updateLastSeen(g_store, prevVeh, pid, true);
+                g_service.scheduleExitChecks(prevVeh, pid);
+            }
         }
         prevVeh = veh;
         updateMinimapName(veh);

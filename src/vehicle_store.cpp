@@ -1,6 +1,7 @@
 #include "vehicle_store.h"
 #include "snapshot_json.h"
 #include "util.h"
+#include "log.h"
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <nlohmann/json.hpp>
@@ -10,10 +11,19 @@
 
 using nlohmann::json;
 
-std::string VehicleStore::basePath() const { return util::baseDir(); }
+// 主目录连续写失败次数达到该值 → 切换 %LOCALAPPDATA% 兜底目录
+static const int kFallbackAfterFails = 10;
+// 兜底标记文件（写回主目录，下次启动直接用兜底目录）
+static const char* kFallbackMarker = "\\use_fallback.txt";
 
-static std::string listFilePath(int id) {
-    return util::baseDir() + "\\lists\\" + std::to_string(id) + ".json";
+std::string VehicleStore::basePath() const {
+    if (m_fallbackActive && !m_fallbackDir.empty()) return m_fallbackDir;
+    return util::baseDir();
+}
+
+// 兜底目录感知的列表文件路径（走 basePath()：主目录或 %LOCALAPPDATA% 兜底）
+std::string VehicleStore::listFilePath(int id) const {
+    return basePath() + "\\lists\\" + std::to_string(id) + ".json";
 }
 
 bool VehicleStore::readListFile(int listId, std::vector<Entry>& out) {
@@ -85,6 +95,20 @@ bool VehicleStore::writeConfig() {
 }
 
 bool VehicleStore::load() {
+    // 上次会话若已切到兜底目录，则本次直接沿用（主目录读得到标记就跟随）
+    {
+        std::string marker;
+        if (util::readFile(util::baseDir() + kFallbackMarker, marker)) {
+            std::string fb = util::trim(marker);
+            if (!fb.empty()) {
+                m_fallbackActive = true;
+                m_fallbackDir = fb;
+                vlog::line("store: fallback marker found, using %s", fb.c_str());
+            }
+        }
+    }
+    vlog::line("store base dir: %s", basePath().c_str());
+
     util::ensureDir(basePath());
     util::ensureDir(basePath() + "\\lists");
 
@@ -135,8 +159,72 @@ bool VehicleStore::load() {
     return true;
 }
 
-void VehicleStore::flushActive() {
-    writeListFile(m_activeListId, m_entries);
+bool VehicleStore::flushActive() {
+    bool ok = false;
+    try {
+        ok = writeListFile(m_activeListId, m_entries);
+    } catch (const std::exception& e) {
+        vlog::line("flushActive exception: %s", e.what());
+    } catch (...) {
+        vlog::line("flushActive exception (unknown)");
+    }
+    if (ok) {
+        m_dirty = false;
+        m_consecWriteFail = 0;
+        return true;
+    }
+    m_dirty = true;
+    if (++m_consecWriteFail >= kFallbackAfterFails && !m_fallbackActive)
+        trySwitchToFallback();
+    return false;
+}
+
+void VehicleStore::trySwitchToFallback() {
+    std::string lad = util::localAppDataDir();
+    if (lad.empty()) {
+        vlog::line("store: %d consecutive write fails, but LOCALAPPDATA unavailable, keep retrying primary",
+            m_consecWriteFail);
+        return;
+    }
+    std::string fb = lad + "\\VehicleSave";
+    vlog::line("store: %d consecutive write fails on primary, switching to fallback: %s",
+        m_consecWriteFail, fb.c_str());
+    util::ensureDir(fb);
+    util::ensureDir(fb + "\\lists");
+
+    // 复制现有数据（主目录读取通常仍可用）
+    auto copyOne = [&](const std::string& rel) {
+        std::string data;
+        if (!util::readFile(util::baseDir() + rel, data)) return;
+        if (!util::writeFileAtomic(fb + rel, data))
+            vlog::line("store: fallback copy failed: %s", rel.c_str());
+    };
+    copyOne("\\lists.json");
+    copyOne("\\config.json");
+    {
+        WIN32_FIND_DATAW fd{};
+        std::wstring pattern = util::utf8ToWide(util::baseDir() + "\\lists\\*.json");
+        HANDLE h = FindFirstFileW(pattern.c_str(), &fd);
+        if (h != INVALID_HANDLE_VALUE) {
+            do {
+                if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+                std::string name = util::wideToUtf8(fd.cFileName);
+                std::string data;
+                if (util::readFile(util::baseDir() + "\\lists\\" + name, data))
+                    if (!util::writeFileAtomic(fb + "\\lists\\" + name, data))
+                        vlog::line("store: fallback copy failed: lists\\%s", name.c_str());
+            } while (FindNextFileW(h, &fd));
+            FindClose(h);
+        }
+    }
+
+    m_fallbackActive = true;
+    m_fallbackDir = fb;
+    m_consecWriteFail = 0;
+    m_fallbackNotice = true;
+    // 在主目录留标记，下次启动直接沿用兜底目录
+    util::writeFileAtomic(util::baseDir() + kFallbackMarker, fb);
+    vlog::line("store: fallback active. 本次会话数据将写入该目录，请留意 toast 提示");
 }
 
 const VehicleStore::Entry* VehicleStore::findById(int id) const {

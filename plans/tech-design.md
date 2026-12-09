@@ -1,6 +1,6 @@
 # 技术方案 — GTA5 载具持久化保存 mod（当前实现）
 
-> 本文档描述**当前仓库的实际实现**（HEAD 9bd1de6），与代码逐文件核对过。
+> 本文档描述**当前仓库的实际实现**，与代码逐文件核对过。
 > 需求与现状见 `plans/mvp.md`。含实测踩坑记录，避免重复走弯路。
 
 ## 1. 总览
@@ -50,6 +50,7 @@ GTA5 进程
 ├─ lists.json        // 列表索引 { version, next_list, lists:[{id,name,created}] }
 ├─ config.json       // { version, active_list, show_vehicle_name }（可能不存在，load 有回退）
 ├─ lists/<id>.json   // 每列表：{ version, next_id, vehicles:[{ id, name, snapshot:{...}, last_pos:[x,y,z] }] }
+├─ use_fallback.txt  // 兜底标记：存在 = 本次及以后写入 %LOCALAPPDATA%\VehicleSave（内容为兜底路径）
 └─ vsave.log
 ```
 
@@ -72,6 +73,14 @@ GTA5 进程
 
 写盘：`writeFileAtomic` = 写 `<file>.tmp` → `MoveFileExW(REPLACE_EXISTING)`。所有变更（保存/改名/删除/切列表/同步）**同步执行写盘**，满足"立即持久化"。
 
+**写盘可靠性（实测教训，必须保留）**：
+- `writeFileAtomic` 失败即记日志（步骤 + Win32 错误码；err=5 多半是目标文件被其他程序占用，如编辑器开着该文件——曾因此静默丢掉整晚的同步数据）
+- `flushActive()` 返回 bool；失败置**脏标记**，主循环每秒重试直到成功（成功 toast"载具数据已补写保存"）
+- 连续 10 次失败 → 自动切 `%LOCALAPPDATA%\VehicleSave` 兜底：先复制主目录数据（lists.json/config.json/lists/*.json），主目录留 `use_fallback.txt` 标记，下次启动沿用；切换时 toast 提示（`consumeFallbackNotice`）
+- `flushActive` 捕获 json 序列化异常（防无效 UTF-8 之类炸脚本线程）
+- DLL detach 时若 `isDirty()` 做最后一次落盘（纯文件 IO，不碰 native）
+- `listFilePath` 必须走 `basePath()`（兜底感知）——曾写死主目录导致切兜底后数据仍写原处
+
 `last_pos`：条目级"最后已知位置"。保存时写入；驾驶已识别车时 1Hz 内存更新；**下车瞬间 flush 落盘**；召唤失败删除旧车前作为搜索锚点。
 
 ## 4. 快照：采集（capture）与应用（apply）
@@ -86,7 +95,7 @@ GTA5 进程
 | 内饰/仪表台色 | `GET_VEHICLE_EXTRA_COLOUR_5/6(veh, int*)` | **输出指针**（曾因传值崩溃） |
 | enveff | `GET_VEHICLE_ENVEFF_SCALE(veh)` → float | 未量化（已知噪音源） |
 | mod kit | `GET_VEHICLE_MOD_KIT(veh)` | **65535(0xFFFF) 钳位为 0** |
-| 改装件 | `GET_NUM_VEHICLE_MODS(veh,t)` × t=0..49 → `GET_VEHICLE_MOD` → `GET_VEHICLE_MOD_VARIATION`(仅 t=23/24) | idx<0 跳过 |
+| 改装件 | `GET_NUM_VEHICLE_MODS(veh,t)` × t=0..49 → `GET_VEHICLE_MOD` → `GET_VEHICLE_MOD_VARIATION`(仅 t=23/24) | idx<0 跳过；t=23 的 variation 同时写入 customTires（轮胎 variation 即自定义胎纹标志） |
 | extras | `DOES_EXTRA_EXIST` + `IS_VEHICLE_EXTRA_TURNED_ON` × i=0..15 | |
 | 轮子 | `GET_VEHICLE_WHEEL_TYPE`、`GET_VEHICLE_TYRES_CAN_BURST`（取反=防爆胎）、`GET_VEHICLE_TYRE_SMOKE_COLOR(veh,int*,int*,int*)` | |
 | 开关 | `IS_TOGGLE_MOD_ON`（18 涡轮/20 烟雾/22 氙气） | |
@@ -94,7 +103,8 @@ GTA5 进程
 | 贴膜/涂装 | `GET_VEHICLE_WINDOW_TINT` / `GET_VEHICLE_LIVERY` / `GET_VEHICLE_LIVERY2` | -1 = 跳过 |
 
 **不采集**：损伤、血量、变形、着火、油量、位置（位置单独存 last_pos）、乘客。
-**未采集**（已知缺口）：自定义 RGB 车漆（`GET_IS_VEHICLE_*_COLOUR_CUSTOM` / `GET_VEHICLE_CUSTOM_*_COLOUR` 一族）、customTires 标志。
+**未采集**（已知缺口）：自定义 RGB 车漆（`GET_IS_VEHICLE_*_COLOUR_CUSTOM` / `GET_VEHICLE_CUSTOM_*_COLOUR` 一族）。
+**注意**：`customTires` 曾恒为 false 造成"每秒永久差异反复重写"——现已用轮组 mod 的 variation 读取修复。
 
 所有 capture/apply 的封装带 `requireNative()` 存在性检查（Enhanced 上退化为直通）。
 
@@ -148,7 +158,9 @@ identify(veh):
       → 非船 SET_VEHICLE_ON_GROUND_PROPERLY
       heading = spawnHeadingForClass(cls, atan2f(dx,dy)·57.296)：
         摩托/自行车/飞机 = a+180（车头朝玩家）；其余 = a-90（左侧驾驶位朝玩家）
-[7/8] apply(snapshot)（verbose）
+[7/8] apply(snapshot)（verbose）→ **归一化回读**：立即 capture 一次，
+      有差异则 logDiff 逐字段打印（verbose）并采纳回读值（防伪差异反复写盘；
+      实测案例：LSC 临时挂的 modKit 104 新车上 SET 后 GET 仍回 0）
 [8/8] SET_VEHICLE_ENGINE_ON(false) + SET_VEHICLE_DOORS_LOCKED(1=解锁) + bind(新句柄)
 ```
 
@@ -158,12 +170,19 @@ identify(veh):
 `GET_CLOSEST_VEHICLE(x,y,z,半径, modelHash, flags=127)`（flags 127 未充分验证，偶发漏检时先查这里）；
 候选车必须 **Decor 匹配或车牌精确匹配** 才删（防误删同款路车，实测有效）；玩家驾驶的候选跳过；SEH 删除。
 
-## 7. 改车同步（1Hz 轮询）
+## 7. 改车同步（1Hz 轮询 + 去抖 + 下车补采）
 
-- 驾驶已识别载具时每秒 `syncIfChanged`：更新内存 lastPos → capture → 与条目快照比对 → 有差异则写盘
-- **静默**：同步只记 vsave.log（`diff:` 明细当前版本无——上轮的 logDiff 被撤销，重新排期）
-- 已知问题：改车王"预览"（挑色未买）会被当作真实修改捕获（暂缓修复，方向=改车王位置启发式门控）
+- 驾驶已识别载具时每秒 `syncIfChanged`：更新内存 lastPos → capture → 与条目快照比对
+- **去抖提交**：与存储有差异的采集结果先作为"候选"暂存，**须连续稳定 ≥2.5s（`kStableMs`）才提交落盘**。
+  过滤改车王出场时"还原→逐项应用购买项"的每秒跳变与预览色快速切换，只落最终稳定状态
+- 候选不匹配存储时重置计时；与存储一致即清候选。写盘成功才 toast"载具修改已同步"；
+  写盘失败记日志（脏标记重试兜底），不弹成功提示
+- **下车补采**：离开已识别载具时安排 +2s/+6s/+12s 延迟回读（`scheduleExitChecks`/`tickDeferred`），
+  兜住"开出改车王立刻下车/购买项在出场后才生效"的竞态；同车重复下车会重置
 - 离开载具瞬间：`updateLastSeen(flush=true)` 落盘最后位置
+- 采集/提交共用 `syncDebounced`（候选状态按 entryId 区分，切列表 `clearIdentity` 时清空）
+- 实测验证（2026-12-09）：LSC 改主色→关游戏→重启→召唤，颜色正确还原；
+  召唤后回读与存储逐字段一致（无 diff[summon]，上车不弹伪同步）
 
 ## 8. UI（原生绘制菜单，`native_menu.cpp`）
 
@@ -188,11 +207,14 @@ identify(veh):
 5. SEH（`__try/__except`，无 C++ 对象的独立函数）可兜住 native handler 内的 AV，把"游戏崩溃"降级为"功能跳过+日志"
 6. nlohmann json 的 `std::map<int,T>` 序列化有坑（int 键），手动转字符串键
 7. 写入端嵌套 `snapshot` 字段、读取端必须取 `e["snapshot"]`（曾因读写不对称导致 modelHash=0 → "载具模型加载失败"）
+8. **写盘失败必须可见且可重试**（2026-12-09 定位的同步丢失根因）：`MoveFileExW(REPLACE_EXISTING)` 对被其他程序占用的目标文件返回 err=5（ACCESS_DENIED），而 tmp 创建/写入、目录内新建文件、日志追加全都正常——极具迷惑性。曾因 flush 返回值被丢弃 + toast 照发"已同步"，整晚的改车数据只在内存里，关游戏即丢。任何持久化写入都要检查返回值、失败记错误码、置脏标记重试
+9. **apply→capture 不保证幂等**：LSC 会临时挂 mod kit（GET 返回 104），新车 SET 后 GET 回 0；召唤后必须归一化回读并采纳，否则上车即弹伪"已同步"且假差异反复写盘
+10. 1Hz "最后采集者赢"的同步会冻结瞬态状态（LSC 出场时状态每秒跳变）——变化须稳定数秒才提交，且玩家下车后车辆仍可能被游戏脚本改写（补采兜底）
 
 ## 11. 已知问题与后续方向（对齐 mvp.md）
 
 1. 自定义 RGB 车漆（natives 已调研：`GET_IS_VEHICLE_*_COLOUR_CUSTOM` + `GET/SET/CLEAR_VEHICLE_CUSTOM_*_COLOUR`）
-2. LSC 预览门控（改车王位置启发式：5 家 LSC + Benny's 坐标表，≤50m 视为在店；店内只更新内存，出店/下车 flush）
+2. LSC 预览门控（改车王位置启发式：5 家 LSC + Benny's 坐标表，≤50m 视为在店；店内只更新内存，出店/下车 flush）——2.5s 去抖已缓解大部分，门控是彻底方案
 3. enveff 量化（round(x*255)/255）
 4. 自动恢复/上车收养（车型+车牌）：曾被实施后随 commit 一起被撤销，方向已确认，待重做
 5. 跨会话识别（Decor 不持久 → 依赖 4 的收养）
