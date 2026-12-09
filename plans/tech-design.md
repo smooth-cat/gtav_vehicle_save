@@ -220,6 +220,6 @@ identify(veh):
 1. 自定义 RGB 车漆（natives 已调研：`GET_IS_VEHICLE_*_COLOUR_CUSTOM` + `GET/SET/CLEAR_VEHICLE_CUSTOM_*_COLOUR`）
 2. LSC 预览门控（改车王位置启发式：5 家 LSC + Benny's 坐标表，≤50m 视为在店；店内只更新内存，出店/下车 flush）——2.5s 去抖已缓解大部分，门控是彻底方案
 3. enveff 量化（round(x*255)/255）
-4. 自动恢复/上车收养（车型+车牌）：曾被实施后随 commit 一起被撤销，方向已确认，待重做
-5. 跨会话识别（Decor 不持久 → 依赖 4 的收养）
-6. util.cpp 中 `utf8ToGame/gameToUtf8` 已弃用未删除；`fetch_deps.cmd` 仍克隆已不再使用的 imgui（可精简）
+4. util.cpp 中 `utf8ToGame/gameToUtf8` 已弃用未删除；`fetch_deps.cmd` 仍克隆已不再使用的 imgui（可精简）
+
+**低优先（已降级，2026-12-10）**：自动恢复/上车收养（车型+车牌）——仅在使用"收藏真实世界车辆"场景有价值；当前召唤流不依赖跨会话识别（召唤车为任务实体，重启即消失，实测召唤→还原链路正确），暂缓。若将来开始收藏真实世界车辆再加回。
