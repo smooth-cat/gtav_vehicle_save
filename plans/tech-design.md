@@ -49,7 +49,7 @@ GTA5 进程
 <游戏目录>/VehicleSave/
 ├─ lists.json        // 列表索引 { version, next_list, lists:[{id,name,created}] }
 ├─ config.json       // { version, active_list, show_vehicle_name }（可能不存在，load 有回退）
-├─ lists/<id>.json   // 每列表：{ version, next_id, vehicles:[{ id, name, snapshot:{...}, last_pos:[x,y,z] }] }
+├─ lists/<id>.json   // 每列表：{ version, next_id, vehicles:[{ id, name, snapshot:{...}, last_pos:[x,y,z] }], pinned:[条目id…] }
 ├─ use_fallback.txt  // 兜底标记：存在 = 本次及以后写入 %LOCALAPPDATA%\VehicleSave（内容为兜底路径）
 └─ vsave.log
 ```
@@ -82,6 +82,8 @@ GTA5 进程
 - `listFilePath` 必须走 `basePath()`（兜底感知）——曾写死主目录导致切兜底后数据仍写原处
 
 `last_pos`：条目级"最后已知位置"。保存时写入；驾驶已识别车时 1Hz 内存更新；**下车瞬间 flush 落盘**；召唤失败删除旧车前作为搜索锚点。
+
+`pinned`（M5）：列表级"固定车辆槽位"（条目 id 数组，**数组顺序=槽位顺序**，"装备栏"语义）。读取端缺字段=空（旧文件天然兼容，不 bump 版本），且只保留仍存在的条目 id（防手改/损坏）；`removeById` 同步移出；`pin/unpin` 追加/移除后立即 flush。每列表独立（随列表文件存取）。
 
 ## 4. 快照：采集（capture）与应用（apply）
 
@@ -184,17 +186,30 @@ identify(veh):
 - 实测验证（2026-12-09）：LSC 改主色→关游戏→重启→召唤，颜色正确还原；
   召唤后回读与存储逐字段一致（无 diff[summon]，上车不弹伪同步）
 
-## 8. UI（原生绘制菜单，`native_menu.cpp`）
+## 8. UI（原生绘制，`native_menu.cpp`，M5 重构为单页双 Tab 布局）
 
-- 绘制：`DRAW_RECT` 面板/标题栏/高亮行 + 文本 natives；**font 7 + UTF-8 直传**（实测中文正常；勿用其他字体/编码）
-- 页面：Main（保存/条目列表/列表管理/小地图显示开关）→ EntryActions（召唤/重命名/删除/返回）→ Lists（Enter=设为当前，R=重命名，D×2=删除）
+- 绘制：`DRAW_RECT` 面板/标题栏/栏头/行格（外框+内填两个矩形拼描边）+ 文本 natives；
+  **font 7 + UTF-8 直传**（实测中文正常；勿用其他字体/编码）
+- **布局（M5）**：单页双 Tab，自上而下 = 标题栏（车辆保存器）→ 按钮区（保存当前载具 / 小地图显示开关，
+  **宽度按文字内容自适应**（`textWidth` 估算：CJK≈0.05×scale/ASCII≈0.024×scale，标定自标题栏实测）、
+  左对齐排布、**圆角**（`DRAW_RECT` 竖切 20 细带按圆弧内缩近似，rad≈0.006，不用 sprite 贴图——依赖纹理字典 Enhanced 上不可靠））
+  → Tab 区（当前列表名 / 列表管理）→ 内容区（固定 8 行高，空槽位画暗色占位格，切 Tab 不跳版）→ 页脚提示
+  - "车辆"Tab：所有车辆│固定车辆 双栏（仓库/装备栏），各自独立滚动；左栏已固定条目加"[固定]"标记
+  - "列表管理"Tab：单栏（列表行 + 栏尾"[新建列表]"行）；点击/Enter 直接切换当前列表；R=重命名、D×2=删除
+- **焦点区域模型（键盘）**：Tab 键循环 按钮区→Tab区→左栏→右栏（列表管理 Tab 时为 按钮区→Tab区→列表栏）；
+  ←→ 在按钮区/Tab 区内移动、在左/右栏间互切；↑↓ 栏内移动；Enter 激活焦点元素；Esc 关闭；切 Tab 后焦点落到内容栏
+- **操作菜单**（Actions 页）：召唤 / 固定到装备栏（从左栏进入）或 取消固定（从右栏进入，只移出不删车）/
+  重命名 / 删除 / 返回
+- 鼠标：见 §8.1（M5 起命中元素扩展到按钮/Tab/双栏/列表栏，滚轮滚动"光标所在栏"）
 - 命名：`DISPLAY_ONSCREEN_KEYBOARD(0,"FMMC_KEY_TIP8","",默认名,...,32)`；`UPDATE_ONSCREEN_KEYBOARD` 0=进行中 1=完成 2/3=取消；结果按 UTF-8 处理
 - toast：`BEGIN_TEXT_COMMAND_THEFEED_POST("STRING") + ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME + END_TEXT_COMMAND_THEFEED_POST_TICKER`
 - 小地图上方载具名：`BEGIN_TEXT_COMMAND_DISPLAY_TEXT` 在 (0.035, 0.715)、font 7、scale 0.34，每帧绘制
 - 按键经 KeyRing 投递；键盘模态期间忽略菜单键；召唤（s_busy）期间暂停菜单绘制防重入
+- 布局函数（`computeMainLayout`/`computeActionsLayout`）每帧先算一次供鼠标命中，鼠标可能改滚动/选中后再算一次供绘制
 - **输入屏蔽**（SHV keyboardHandler 只通知、拦不住按键，须游戏侧每帧屏蔽）：菜单打开期间每帧
-  `DISABLE_CONTROL_ACTION(0/2, 27)`（INPUT_PHONE，↑ 方向键/滚轮按下 → 手机）+ `DISABLE_FRONTEND_THIS_FRAME`
-  （防 Esc 弹暂停菜单）；两者只维持一帧，菜单关闭自动恢复。hash 均经 SDK natives.h 验证
+  `DISABLE_CONTROL_ACTION(0/2, 27)`（INPUT_PHONE，↑ 方向键/滚轮按下 → 手机）+ control 37（INPUT_SELECT_WEAPON，
+  **Tab → 武器轮**，M5 起 Tab 被菜单用作焦点键）+ `DISABLE_FRONTEND_THIS_FRAME`
+  （防 Esc 弹暂停菜单）；均只维持一帧，菜单关闭自动恢复。hash 均经 SDK natives.h 验证
   （0xFE99B66D079CF6BC / 0x6D3465A73092F0E6），2026-12-10 实测通过
 
 ### 8.1 鼠标支持（M4，2026-12-10 实现并实测通过）
@@ -209,12 +224,12 @@ identify(veh):
 | 右键 | `IS_DISABLED_CONTROL_JUST_PRESSED(0, 238)`（INPUT_CURSOR_CANCEL） | = Esc（返回/关闭） |
 | 滚轮 | `IS_DISABLED_CONTROL_JUST_PRESSED(0, 241/242)` | 241=上 242=下；移动可视窗口，并把选中行钳到可视区内 |
 
-- **命中测试与绘制共用同一布局函数**（`getLayout`）：面板几何常量 + 行区矩形一致，杜绝绘制/命中错位；
-  悬停即高亮（改 s_sel，与键盘导航共用一套绘制）；点击落在行上 = 与 Enter 等效走 `activateItem`，点面板外忽略
+- **命中测试与绘制共用同一布局函数**（`computeMainLayout`/`computeActionsLayout`）：面板几何常量 + 行区矩形一致，
+  杜绝绘制/命中错位；悬停即置焦点+高亮（与键盘导航共用同一套选中状态）；点击 = 与 Enter 等效激活焦点元素，点面板外忽略
 - **配套输入屏蔽**（在 M2.7 基础上扩展，均只维持一帧）：鼠标左/右键在菜单外是开枪/瞄准（24 INPUT_ATTACK /
   25 INPUT_AIM）、移动是视角（1/2 INPUT_LOOK_LR/UD）、近战左键（142）、车载滚轮切枪（99/100）、
   飞机/乘员右键（331/91）——屏蔽不影响我们读取（DISABLED 变体绕过禁用状态）
-- 滚轮滚动与 ↑↓ 键共用选中/可视窗口钳位逻辑（`getLayout` 内统一处理）
+- 滚轮滚动与 ↑↓ 键共用选中/可视窗口钳位逻辑（`clampCol`/`wheelCol` 统一处理）
 - 屏幕键盘模态、召唤 busy 期间跳过鼠标处理
 - **实测（Enhanced，2026-12-10）**：原生光标正常显示（0xAAE7CE1D63167423 无缺失告警）、悬停/左键/滚轮/右键均正常、
   菜单外点击不再误触射击/瞄准/视角，vsave.log 全程零异常
@@ -238,6 +253,8 @@ identify(veh):
 8. **写盘失败必须可见且可重试**（2026-12-09 定位的同步丢失根因）：`MoveFileExW(REPLACE_EXISTING)` 对被其他程序占用的目标文件返回 err=5（ACCESS_DENIED），而 tmp 创建/写入、目录内新建文件、日志追加全都正常——极具迷惑性。曾因 flush 返回值被丢弃 + toast 照发"已同步"，整晚的改车数据只在内存里，关游戏即丢。任何持久化写入都要检查返回值、失败记错误码、置脏标记重试
 9. **apply→capture 不保证幂等**：LSC 会临时挂 mod kit（GET 返回 104），新车 SET 后 GET 回 0；召唤后必须归一化回读并采纳，否则上车即弹伪"已同步"且假差异反复写盘
 10. 1Hz "最后采集者赢"的同步会冻结瞬态状态（LSC 出场时状态每秒跳变）——变化须稳定数秒才提交，且玩家下车后车辆仍可能被游戏脚本改写（补采兜底）
+11. **布局函数必须幂等**（M5 实测踩坑）：`computeMainLayout`/`computeActionsLayout` 同帧会被调用两次（鼠标命中→绘制前重算），函数内 append 前必须先 `clear()`——否则列表条目翻倍，且 Actions 的固定 `rows[5]` 数组会越界
+12. **font 7 文本度量标定**（M5）：字形高 ≈ 0.067×scale（由标题栏 0.038/scale0.36/偏移-0.012 恰好居中反推）；CJK 字宽 ≈ 0.05×scale、ASCII ≈ 0.024×scale（标题"车辆保存器"5 字 @scale0.36 实测 0.09 屏宽）。所有格内文字用 `drawTextIn` 垂直居中，手写偏移必偏
 
 ## 11. 已知问题与后续方向（对齐 mvp.md）
 

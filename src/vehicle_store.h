@@ -34,6 +34,12 @@ public:
     void setNameDisplay(bool v) { m_nameDisplay = v; writeConfig(); }
     bool nameDisplay() const { return m_nameDisplay; }
 
+    // 固定车辆（"装备栏"，与"所有车辆"=仓库相对）：每列表独立，数组顺序即槽位顺序
+    const std::vector<int>& pinnedIds() const { return m_pinned; }
+    bool isPinned(int id) const;
+    bool pin(int id);    // 追加到固定栏末尾（不存在或已固定返回 false）
+    bool unpin(int id);  // 移出固定栏（只移出，不删条目；未固定返回 false）
+
     // 列表管理
     const std::vector<ListMeta>& lists() const { return m_lists; }
     int activeListId() const { return m_activeListId; }
@@ -55,6 +61,7 @@ private:
     void trySwitchToFallback();     // 主目录连续写失败 → 切到 %LOCALAPPDATA% 并复制数据
 
     std::vector<Entry> m_entries;
+    std::vector<int> m_pinned;      // 固定车辆槽位（条目 id，顺序=槽位顺序；仅激活列表）
     std::vector<ListMeta> m_lists;
     int m_activeListId = 0;
     int m_nextEntryId = 1;

@@ -47,6 +47,15 @@ bool VehicleStore::readListFile(int listId, std::vector<Entry>& out) {
             m_nextEntryId = std::max(m_nextEntryId, entry.id + 1);
             out.push_back(std::move(entry));
         }
+        // 固定车辆槽位（缺字段 = 空，旧文件天然兼容）；只保留仍存在的条目 id（防手改/损坏）
+        m_pinned.clear();
+        if (j.contains("pinned") && j["pinned"].is_array()) {
+            for (auto& p : j["pinned"]) {
+                if (!p.is_number_integer()) continue;
+                int pid = p.get<int>();
+                for (auto& e2 : out) if (e2.id == pid) { m_pinned.push_back(pid); break; }
+            }
+        }
         return true;
     } catch (...) {
         // 备份损坏文件，从空列表启动
@@ -71,6 +80,7 @@ bool VehicleStore::writeListFile(int listId, const std::vector<Entry>& entries) 
         arr.push_back(je);
     }
     j["vehicles"] = arr;
+    j["pinned"] = m_pinned; // 固定槽位（数组顺序=槽位顺序）；writeListFile 仅对激活列表调用
     return util::writeFileAtomic(listFilePath(listId), j.dump(2));
 }
 
@@ -254,6 +264,33 @@ bool VehicleStore::removeById(int id) {
     for (auto it = m_entries.begin(); it != m_entries.end(); ++it) {
         if (it->id == id) {
             m_entries.erase(it);
+            // 条目删除 → 同步移出固定栏
+            m_pinned.erase(std::remove(m_pinned.begin(), m_pinned.end(), id), m_pinned.end());
+            flushActive();
+            return true;
+        }
+    }
+    return false;
+}
+
+// ---------- 固定车辆（装备栏） ----------
+
+bool VehicleStore::isPinned(int id) const {
+    for (int p : m_pinned) if (p == id) return true;
+    return false;
+}
+
+bool VehicleStore::pin(int id) {
+    if (!findById(id) || isPinned(id)) return false;
+    m_pinned.push_back(id);
+    flushActive();
+    return true;
+}
+
+bool VehicleStore::unpin(int id) {
+    for (auto it = m_pinned.begin(); it != m_pinned.end(); ++it) {
+        if (*it == id) {
+            m_pinned.erase(it);
             flushActive();
             return true;
         }

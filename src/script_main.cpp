@@ -80,6 +80,7 @@ void scriptMainEntry() {
             nat::DISABLE_CONTROL_ACTION(2, 27, TRUE);
             nat::DISABLE_CONTROL_ACTION(0, 1, TRUE);    // INPUT_LOOK_LR（鼠标视角）
             nat::DISABLE_CONTROL_ACTION(0, 2, TRUE);    // INPUT_LOOK_UD
+            nat::DISABLE_CONTROL_ACTION(0, 37, TRUE);   // INPUT_SELECT_WEAPON（Tab → 武器轮；菜单里 Tab=切焦点区域）
             nat::DISABLE_CONTROL_ACTION(0, 24, TRUE);   // INPUT_ATTACK（鼠标左键开枪）
             nat::DISABLE_CONTROL_ACTION(0, 25, TRUE);   // INPUT_AIM（鼠标右键瞄准）
             nat::DISABLE_CONTROL_ACTION(0, 99, TRUE);   // INPUT_VEH_SELECT_NEXT_WEAPON（滚轮上）

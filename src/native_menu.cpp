@@ -10,26 +10,42 @@
 #include <string>
 #include <vector>
 #include <cmath>
+#include <algorithm>
 
 static VehicleStore* s_store = nullptr;
 static VehicleService* s_svc = nullptr;
 
 void menu::init(VehicleStore* store, VehicleService* svc) { s_store = store; s_svc = svc; }
 
-// ---------- 状态 ----------
-enum class Page { None, Main, EntryActions, Lists };
+// ---------- 页面 / Tab / 焦点区域 ----------
+// 主界面是单页双 Tab（车辆 / 列表管理），键盘焦点按"区域"组织：
+//   Tab 键循环区域：按钮区 → Tab 区 → 左栏(所有车辆) → 右栏(固定车辆)
+//   ←→ 在按钮区/Tab 区内移动；↑↓ 在栏内移动；Enter 激活；Esc 关闭菜单
+//   鼠标：全元素可点（悬停=置焦点+高亮，左键=激活，右键=关闭，滚轮=滚动所在栏）
+enum class Page { None, Main, Actions };
+enum class Tab { Vehicles = 0, Lists = 1 };
+enum class Zone { Buttons = 0, Tabs, ColAll, ColFix, ColLists };
+
 static Page s_page = Page::None;
-static int s_sel = 0;
-static int s_offset = 0;
-static int s_actionEntry = 0;      // EntryActions 页对应条目
+static Tab s_tab = Tab::Vehicles;
+static Zone s_zone = Zone::Buttons;
+static int s_btnSel = 0;                 // 按钮区：0=保存当前载具 1=小地图显示开关
+static int s_tabSel = 0;                 // Tab 区：0=车辆 1=列表管理
+static int s_selAll = 0, s_offAll = 0;   // 左栏（所有车辆=仓库）
+static int s_selFix = 0, s_offFix = 0;   // 右栏（固定车辆=装备栏）
+static int s_selList = 0, s_offList = 0; // 列表管理栏
 static int s_listDeleteConfirm = -1;
-static bool s_busy = false;        // 召唤执行中（阻塞脚本线程期间防重入）
+
+static int s_actionEntry = 0;            // 操作菜单对应条目
+static bool s_actionFromFixed = false;   // 从固定栏进入（决定 固定/取消固定 文案与行为）
+static int s_actionSel = 0;
+static bool s_busy = false;              // 召唤执行中（阻塞脚本线程期间防重入）
 
 // 屏幕键盘模态
 enum class Kb { None, SaveName, NewList, RenameList, RenameEntry };
 static Kb s_kb = Kb::None;
 static int s_kbTarget = 0;
-static Vehicle s_saveVeh = 0;      // 待命名保存的载具
+static Vehicle s_saveVeh = 0;            // 待命名保存的载具
 
 bool menu::isOpen() { return s_page != Page::None; }
 
@@ -109,154 +125,331 @@ static void startSaveFlow() {
 // ---------- 菜单条目模型 ----------
 struct Item {
     std::string text;
-    int kind = 0;   // 含义随页而变
+    int kind = 0;   // 含义随区域而变
     int id = 0;
     std::string sub; // 附加显示（如车牌）
 };
-enum { K_SAVE = 1, K_ENTRY = 2, K_LISTS = 3, K_NAMEDISP = 4, K_LISTSEL = 5, K_NEWLIST = 6, K_SUMMON = 7, K_RENAME = 8, K_DELETE = 9, K_BACK = 10 };
-
-static std::vector<Item> buildItems(Page page) {
-    std::vector<Item> items;
-    if (page == Page::Main) {
-        items.push_back({ "[保存当前载具]  (F7)", K_SAVE });
-        for (auto& e : s_store->entries())
-            items.push_back({ e.name, K_ENTRY, e.id, e.snap.plate });
-        items.push_back({ "[列表管理]", K_LISTS });
-        items.push_back({ std::string("[小地图显示载具名: ") + (s_store->nameDisplay() ? "开" : "关") + "]", K_NAMEDISP });
-    } else if (page == Page::EntryActions) {
-        const VehicleStore::Entry* e = s_store->findById(s_actionEntry);
-        std::string title = e ? e->name : "(已删除)";
-        items.push_back({ "召唤到面前", K_SUMMON });
-        items.push_back({ "重命名", K_RENAME });
-        items.push_back({ "删除", K_DELETE });
-        items.push_back({ "返回", K_BACK });
-        (void)title;
-    } else if (page == Page::Lists) {
-        for (auto& l : s_store->lists())
-            items.push_back({ l.name + (l.id == s_store->activeListId() ? "  [当前]" : ""), K_LISTSEL, l.id });
-        items.push_back({ "[新建列表]", K_NEWLIST });
-    }
-    return items;
-}
+enum { K_SAVE = 1, K_NAMEDISP = 2, K_ENTRY = 3, K_LISTSEL = 4, K_NEWLIST = 5,
+       K_SUMMON = 6, K_PIN = 7, K_RENAME = 8, K_DELETE = 9, K_BACK = 10 };
 
 // ---------- 布局（绘制与鼠标命中测试共用，杜绝两套坐标错位） ----------
-static const float kPanelX = 0.115f, kPanelY = 0.07f, kPanelW = 0.17f;
-static const float kRowH = 0.032f, kTitleH = 0.038f, kFooterH = 0.032f, kTopGap = 0.06f;
-static const int kMaxRows = 10;
-
-struct Layout {
-    std::vector<Item> items;
-    int visible = 0;   // 当前可视行数
-    float rowsTop = 0; // 首行上沿（屏幕坐标）
-};
-
-// 构建 items 并统一做选中/可视窗口钳位（键盘导航、滚轮、悬停共用）
-static Layout getLayout(Page page) {
-    Layout l;
-    l.items = buildItems(page);
-    int size = (int)l.items.size();
-    if (size == 0) return l;
-    if (s_sel >= size) s_sel = size - 1;
-    if (s_offset > s_sel) s_offset = s_sel;
-    if (s_offset + kMaxRows <= s_sel) s_offset = s_sel - kMaxRows + 1;
-    if (s_offset < 0) s_offset = 0;
-    int visible = size - s_offset;
-    if (visible > kMaxRows) visible = kMaxRows;
-    l.visible = visible;
-    l.rowsTop = kPanelY + kTopGap + kTitleH;
-    return l;
+struct Rect { float x, y, w, h; }; // 左上角坐标
+static bool inRect(const Rect& r, float mx, float my) {
+    return mx >= r.x && mx <= r.x + r.w && my >= r.y && my < r.y + r.h;
 }
 
-static void setPage(Page p) { s_page = p; s_sel = 0; s_offset = 0; s_listDeleteConfirm = -1; }
+static const float kX = 0.085f, kY = 0.05f;   // 面板左上角
+static const float kPad = 0.012f;             // 面板内边距
+static const float kGap = 0.008f;             // 元素间距
+static const float kPanelW = 0.36f;
+static const float kTitleH = 0.038f, kBtnH = 0.042f, kTabH = 0.034f;
+static const float kRowH = 0.032f, kHeadH = 0.032f, kFootH = 0.032f;
+static const int kMaxRows = 8;                // 每栏可视行数（内容区固定高度，空槽位占位）
+static const float kColW = (kPanelW - 2 * kPad - kGap) / 2;
+static const float kTabW = 0.12f;
 
-static void activateItem(Page page, const Item& it) {
-    if (page == Page::Main) {
-        switch (it.kind) {
-        case K_SAVE: startSaveFlow(); break;
-        case K_ENTRY: s_actionEntry = it.id; setPage(Page::EntryActions); break;
-        case K_LISTS: setPage(Page::Lists); break;
-        case K_NAMEDISP:
+// UTF-8 感知的截断（防长名撑爆 Tab/行）
+static std::string utf8Clip(const std::string& s, size_t maxChars) {
+    size_t i = 0, chars = 0;
+    while (i < s.size() && chars < maxChars) {
+        unsigned char c = (unsigned char)s[i];
+        i += c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+        chars++;
+    }
+    if (i < s.size()) return s.substr(0, i) + "..";
+    return s;
+}
+
+// 文字显示宽度估算（x 方向，占屏宽比）：font 7 下 CJK ≈ 0.05×scale、ASCII ≈ 0.024×scale、空格 ≈ 0.012×scale
+// 标定：标题"车辆保存器"5 个 CJK @scale0.36 实测 0.09（0.018/字 = 0.05×scale）
+static float textWidth(const std::string& utf8, float scale) {
+    float w = 0;
+    for (size_t i = 0; i < utf8.size();) {
+        unsigned char c = (unsigned char)utf8[i];
+        int len = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+        if (len == 1) w += utf8[i] == ' ' ? 0.012f : 0.024f;
+        else w += 0.05f;
+        i += len;
+    }
+    return w * scale;
+}
+
+// 栏选中/滚动钳位（键盘移动、滚轮、内容变化共用）
+static void clampCol(int& sel, int& off, int size) {
+    if (size <= 0) { sel = 0; off = 0; return; }
+    if (sel >= size) sel = size - 1;
+    if (sel < 0) sel = 0;
+    if (off > sel) off = sel;
+    if (off + kMaxRows <= sel) off = sel - kMaxRows + 1;
+    if (off < 0) off = 0;
+}
+static int fixedCount() { // 有效固定条目数（id 都经 readListFile 校验，这里兜底再查一次）
+    int n = 0;
+    for (int pid : s_store->pinnedIds()) if (s_store->findById(pid)) n++;
+    return n;
+}
+
+// ---------- 主界面布局 ----------
+struct MainLayout {
+    Rect title, btn[2], tab[2], head[2];
+    Rect colAll, colFix, listRows;   // 行区
+    Rect foot;
+    std::string btnLabel[2];         // 按钮文案（小地图按钮带开/关状态，宽度自适应用）
+    int visAll = 0, visFix = 0, visList = 0;
+    std::vector<Item> all, fixed, lists;
+};
+
+static void computeMainLayout(MainLayout& L) {
+    // 幂等：同一 Layout 可能在一帧内被计算两次（鼠标命中 → 绘制前重算），必须先清空
+    L.all.clear();
+    L.fixed.clear();
+    L.lists.clear();
+    // 数据：所有车辆（含已固定标记）+ 固定车辆（槽位顺序）+ 列表 + 新建
+    for (auto& e : s_store->entries()) {
+        bool pin = s_store->isPinned(e.id);
+        L.all.push_back({ e.name + (pin ? "  [固定]" : ""), K_ENTRY, e.id, e.snap.plate });
+    }
+    for (int pid : s_store->pinnedIds())
+        if (const VehicleStore::Entry* e = s_store->findById(pid))
+            L.fixed.push_back({ e->name, K_ENTRY, e->id, e->snap.plate });
+    for (auto& l : s_store->lists())
+        L.lists.push_back({ utf8Clip(l.name, 20) + (l.id == s_store->activeListId() ? "  [当前]" : ""),
+                            K_LISTSEL, l.id });
+    L.lists.push_back({ "[新建列表]", K_NEWLIST });
+
+    clampCol(s_selAll, s_offAll, (int)L.all.size());
+    clampCol(s_selFix, s_offFix, (int)L.fixed.size());
+    clampCol(s_selList, s_offList, (int)L.lists.size());
+    L.visAll = std::min(kMaxRows, (int)L.all.size() - s_offAll);
+    L.visFix = std::min(kMaxRows, (int)L.fixed.size() - s_offFix);
+    L.visList = std::min(kMaxRows, (int)L.lists.size() - s_offList);
+
+    // 几何（左上角坐标系）
+    float innerX = kX + kPad;
+    float btnY = kY + kTitleH + kGap;
+    float tabY = btnY + kBtnH + kGap;
+    float rowY = tabY + kTabH + kGap + kHeadH; // 行区（含栏头）
+    L.title = { kX, kY, kPanelW, kTitleH };
+    // 按钮：宽度按内容自适应（文字宽估算 + 0.012 左右内边距），左对齐排布，不再各占半幅
+    L.btnLabel[0] = "保存当前载具";
+    L.btnLabel[1] = std::string("小地图显示载具名: ") + (s_store->nameDisplay() ? "开" : "关");
+    {
+        float bx = innerX;
+        for (int i = 0; i < 2; i++) {
+            float w = textWidth(L.btnLabel[i], 0.30f) + 0.024f;
+            if (w < 0.08f) w = 0.08f;
+            L.btn[i] = { bx, btnY, w, kBtnH };
+            bx += w + kGap;
+        }
+    }
+    L.tab[0] = { innerX, tabY, kTabW, kTabH };
+    L.tab[1] = { innerX + kTabW, tabY, kTabW, kTabH };
+    L.head[0] = { innerX, tabY + kTabH + kGap, kColW, kHeadH };
+    L.head[1] = { innerX + kColW + kGap, tabY + kTabH + kGap, kColW, kHeadH };
+    L.colAll = { innerX, rowY, kColW, L.visAll * kRowH };
+    L.colFix = { innerX + kColW + kGap, rowY, kColW, L.visFix * kRowH };
+    L.listRows = { innerX, rowY, kPanelW - 2 * kPad, L.visList * kRowH };
+    float footY = rowY + kMaxRows * kRowH + kGap; // 内容区固定高度（与行数无关，防切 Tab 跳动）
+    L.foot = { kX, footY, kPanelW, kFootH };
+}
+
+// ---------- 页面切换 ----------
+static void setPage(Page p) {
+    s_page = p;
+    s_listDeleteConfirm = -1;
+    if (p == Page::Actions) s_actionSel = 0;
+}
+
+static void switchTab(int idx) {
+    s_tab = idx == 0 ? Tab::Vehicles : Tab::Lists;
+    s_tabSel = idx;
+    s_listDeleteConfirm = -1;
+    s_zone = idx == 0 ? Zone::ColAll : Zone::ColLists; // 切 Tab 后焦点落到内容栏
+}
+
+static void openActions(int entryId, bool fromFixed) {
+    s_actionEntry = entryId;
+    s_actionFromFixed = fromFixed;
+    setPage(Page::Actions);
+}
+
+// ---------- 操作菜单（EntryActions） ----------
+struct ActionsLayout {
+    Rect title, foot;
+    Rect rows[5];
+    int count = 0;
+    std::vector<Item> items;
+};
+
+static void computeActionsLayout(ActionsLayout& L) {
+    L.items.clear(); // 幂等（同帧可能计算两次）
+    const VehicleStore::Entry* e = s_store->findById(s_actionEntry);
+    L.items.clear();
+    L.items.push_back({ "召唤到面前", K_SUMMON });
+    L.items.push_back({ s_actionFromFixed ? "取消固定" : "固定到装备栏", K_PIN });
+    L.items.push_back({ "重命名", K_RENAME });
+    L.items.push_back({ "删除", K_DELETE });
+    L.items.push_back({ "返回", K_BACK });
+    L.count = (int)L.items.size();
+    if (s_actionSel >= L.count) s_actionSel = L.count - 1;
+    if (s_actionSel < 0) s_actionSel = 0;
+    float w = 0.20f, titleH = 0.036f;
+    L.title = { kX, kY, w, titleH };
+    for (int i = 0; i < L.count; i++)
+        L.rows[i] = { kX, kY + titleH + i * kRowH, w, kRowH };
+    L.foot = { kX, kY + titleH + L.count * kRowH, w, kFootH };
+}
+
+static void activateAction(const Item& it) {
+    switch (it.kind) {
+    case K_SUMMON: {
+        if (s_busy) { toast("正在处理其他操作", 2); break; }
+        s_busy = true;
+        std::string err;
+        bool ok = s_svc->summon(*s_store, s_actionEntry, err);
+        s_busy = false;
+        if (ok) {
+            auto* e = s_store->findById(s_actionEntry);
+            toast("已召唤：" + (e ? e->name : ""), 1);
+        } else {
+            toast(err.empty() ? "召唤失败" : err, 2);
+        }
+        break;
+    }
+    case K_PIN:
+        if (s_actionFromFixed) {
+            if (s_store->unpin(s_actionEntry)) { toast("已取消固定", 1); setPage(Page::Main); }
+            else toast("该载具不在固定栏", 2);
+        } else {
+            if (s_store->pin(s_actionEntry)) { toast("已固定", 1); setPage(Page::Main); }
+            else toast("该载具已在固定栏", 0);
+        }
+        break;
+    case K_RENAME: {
+        const VehicleStore::Entry* e = s_store->findById(s_actionEntry);
+        startKb(Kb::RenameEntry, e ? e->name : "", s_actionEntry);
+        break;
+    }
+    case K_DELETE:
+        s_store->removeById(s_actionEntry);
+        toast("已删除", 1);
+        setPage(Page::Main);
+        break;
+    case K_BACK:
+        setPage(Page::Main);
+        break;
+    }
+}
+
+// ---------- 激活主界面焦点元素 ----------
+static void activateZone(MainLayout& L) {
+    switch (s_zone) {
+    case Zone::Buttons:
+        if (s_btnSel == 0) startSaveFlow();
+        else {
             s_store->setNameDisplay(!s_store->nameDisplay());
             toast(std::string("小地图显示已") + (s_store->nameDisplay() ? "开启" : "关闭"), 1);
-            break;
         }
-    } else if (page == Page::EntryActions) {
-        switch (it.kind) {
-        case K_SUMMON: {
-            if (s_busy) { toast("正在处理其他操作", 2); break; }
-            s_busy = true;
-            std::string err;
-            bool ok = s_svc->summon(*s_store, s_actionEntry, err);
-            s_busy = false;
-            if (ok) {
-                auto* e = s_store->findById(s_actionEntry);
-                toast("已召唤：" + (e ? e->name : ""), 1);
-            } else {
-                toast(err.empty() ? "召唤失败" : err, 2);
-            }
-            break;
-        }
-        case K_RENAME: {
-            const VehicleStore::Entry* e = s_store->findById(s_actionEntry);
-            startKb(Kb::RenameEntry, e ? e->name : "", s_actionEntry);
-            break;
-        }
-        case K_DELETE:
-            s_store->removeById(s_actionEntry);
-            toast("已删除", 1);
-            setPage(Page::Main);
-            break;
-        case K_BACK: setPage(Page::Main); break;
-        }
-    } else if (page == Page::Lists) {
-        switch (it.kind) {
-        case K_LISTSEL:
-            if (s_store->switchList(it.id)) {
+        break;
+    case Zone::Tabs:
+        switchTab(s_tabSel);
+        break;
+    case Zone::ColAll:
+        if (s_selAll < (int)L.all.size()) openActions(L.all[s_selAll].id, false);
+        break;
+    case Zone::ColFix:
+        if (s_selFix < (int)L.fixed.size()) openActions(L.fixed[s_selFix].id, true);
+        break;
+    case Zone::ColLists:
+        if (s_selList < (int)L.lists.size()) {
+            Item& it = L.lists[s_selList];
+            if (it.kind == K_NEWLIST) {
+                startKb(Kb::NewList, "");
+            } else if (s_store->switchList(it.id)) {
                 s_svc->clearIdentity();
                 toast("已切换到：" + s_store->activeListName(), 1);
             }
-            break;
-        case K_NEWLIST: startKb(Kb::NewList, ""); break;
         }
+        break;
     }
 }
 
-static void handleKey(DWORD vk, Page page) {
-    std::vector<Item> items = buildItems(page);
-    if (items.empty()) return;
-    if (s_sel >= (int)items.size()) s_sel = (int)items.size() - 1;
+// ---------- 键盘 ----------
+static void cycleZone() {
+    Zone order[4];
+    int n = 0;
+    if (s_tab == Tab::Vehicles) {
+        order[n++] = Zone::Buttons; order[n++] = Zone::Tabs;
+        order[n++] = Zone::ColAll;  order[n++] = Zone::ColFix;
+    } else {
+        order[n++] = Zone::Buttons; order[n++] = Zone::Tabs; order[n++] = Zone::ColLists;
+    }
+    int cur = 0;
+    for (int i = 0; i < n; i++) if (order[i] == s_zone) { cur = i; break; }
+    s_zone = order[(cur + 1) % n];
+}
 
+static void moveSel(int d) {
+    if (s_zone == Zone::ColAll) {
+        int size = (int)s_store->entries().size();
+        if (size <= 0) return;
+        s_selAll += d;
+        clampCol(s_selAll, s_offAll, size);
+    } else if (s_zone == Zone::ColFix) {
+        int size = fixedCount();
+        if (size <= 0) return;
+        s_selFix += d;
+        clampCol(s_selFix, s_offFix, size);
+    } else if (s_zone == Zone::ColLists) {
+        int size = (int)s_store->lists().size() + 1; // + [新建列表]
+        s_selList += d;
+        clampCol(s_selList, s_offList, size);
+        s_listDeleteConfirm = -1;
+    }
+}
+
+static void moveHoriz(int d) {
+    if (s_zone == Zone::Buttons) s_btnSel = 1 - s_btnSel;
+    else if (s_zone == Zone::Tabs) s_tabSel = 1 - s_tabSel;
+    else if (s_zone == Zone::ColAll && d > 0 && fixedCount() > 0) s_zone = Zone::ColFix;
+    else if (s_zone == Zone::ColFix && d < 0) s_zone = Zone::ColAll;
+}
+
+static void handleKeyMain(DWORD vk) {
     switch (vk) {
-    case VK_UP: case VK_NUMPAD8:
-        if (s_sel > 0) { s_sel--; s_listDeleteConfirm = -1; }
+    case VK_TAB:  cycleZone(); break;
+    case VK_UP: case VK_NUMPAD8:   moveSel(-1); break;
+    case VK_DOWN: case VK_NUMPAD2: moveSel(1); break;
+    case VK_LEFT: case VK_NUMPAD4:  moveHoriz(-1); break;
+    case VK_RIGHT: case VK_NUMPAD6: moveHoriz(1); break;
+    case VK_RETURN: case VK_NUMPAD5: {
+        MainLayout L;
+        computeMainLayout(L);
+        activateZone(L);
         break;
-    case VK_DOWN: case VK_NUMPAD2:
-        if (s_sel + 1 < (int)items.size()) { s_sel++; s_listDeleteConfirm = -1; }
-        break;
-    case VK_RETURN: case VK_NUMPAD5:
-        activateItem(page, items[s_sel]);
-        break;
+    }
     case VK_BACK: case VK_ESCAPE:
-        if (page == Page::Main) setPage(Page::None);
-        else setPage(Page::Main);
+        setPage(Page::None);
         break;
     default:
-        // Lists 页专用键
-        if (page == Page::Lists) {
+        // 列表管理栏专用键
+        if (s_tab == Tab::Lists && s_zone == Zone::ColLists) {
+            auto& ls = s_store->lists();
             if (vk == 'R') {
-                auto& lists = const_cast<std::vector<VehicleStore::ListMeta>&>(s_store->lists());
-                if (s_sel < (int)lists.size())
-                    startKb(Kb::RenameList, lists[s_sel].name, lists[s_sel].id);
+                if (s_selList < (int)ls.size())
+                    startKb(Kb::RenameList, ls[s_selList].name, ls[s_selList].id);
             } else if (vk == 'D') {
-                if (s_listDeleteConfirm == s_sel) {
-                    if (s_store->deleteList(items[s_sel].id)) {
-                        s_svc->clearIdentity();
-                        toast("列表已删除", 1);
-                    } else toast("至少保留一个列表", 2);
-                    s_listDeleteConfirm = -1;
-                } else {
-                    s_listDeleteConfirm = s_sel;
-                    toast("再按一次 D 确认删除", 2);
+                if (s_selList < (int)ls.size()) {
+                    if (s_listDeleteConfirm == s_selList) {
+                        if (s_store->deleteList(ls[s_selList].id)) {
+                            s_svc->clearIdentity();
+                            toast("列表已删除", 1);
+                        } else toast("至少保留一个列表", 2);
+                        s_listDeleteConfirm = -1;
+                    } else {
+                        s_listDeleteConfirm = s_selList;
+                        toast("再按一次 D 确认删除", 2);
+                    }
                 }
             }
         }
@@ -264,12 +457,25 @@ static void handleKey(DWORD vk, Page page) {
     }
 }
 
-// ---------- 绘制 ----------
-// 实测：font 7 + UTF-8 直传可正确渲染中文（Enhanced/中文语言环境）
-static std::string encText(const std::string& utf8) {
-    return utf8;
+static void handleKeyActions(DWORD vk) {
+    switch (vk) {
+    case VK_UP: case VK_NUMPAD8:   s_actionSel--; break;
+    case VK_DOWN: case VK_NUMPAD2: s_actionSel++; break;
+    case VK_RETURN: case VK_NUMPAD5: {
+        ActionsLayout L;
+        computeActionsLayout(L);
+        activateAction(L.items[s_actionSel]);
+        break;
+    }
+    case VK_BACK: case VK_ESCAPE:
+        setPage(Page::Main);
+        break;
+    default: break;
+    }
 }
 
+// ---------- 绘制 ----------
+// 实测：font 7 + UTF-8 直传可正确渲染中文（Enhanced/中文语言环境）
 static void drawText(float x, float y, const std::string& utf8, float scale, int r, int g, int b, bool center = false) {
     nat::SET_TEXT_FONT(7);
     nat::SET_TEXT_SCALE(scale, scale);
@@ -277,91 +483,264 @@ static void drawText(float x, float y, const std::string& utf8, float scale, int
     nat::SET_TEXT_OUTLINE();
     nat::SET_TEXT_CENTRE(center ? TRUE : FALSE);
     nat::BEGIN_TEXT_COMMAND_DISPLAY_TEXT("STRING");
-    nat::ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME(encText(utf8).c_str());
+    nat::ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME(utf8.c_str());
     nat::END_TEXT_COMMAND_DISPLAY_TEXT(x, y, 0);
 }
 
-static void drawMenu() {
-    Page page = s_page;
-    Layout l = getLayout(page);
-    if (l.items.empty()) return;
-    int visible = l.visible;
-    float totalH = kTitleH + visible * kRowH + kFooterH;
+// 格内垂直居中的文本：font 7 字形高 ≈ 0.067×scale（由标题栏 0.038/scale0.36/偏移-0.012 恰好居中标定）
+// hCenter=true 时同时水平居中，否则左对齐（x = 格左 + 0.004 内边距）
+static void drawTextIn(const Rect& r, const std::string& utf8, float scale, int cr, int cg, int cb, bool hCenter = false) {
+    float y = r.y + (r.h - 0.067f * scale) / 2;
+    drawText(hCenter ? r.x + r.w / 2 : r.x + 0.004f, y, utf8, scale, cr, cg, cb, hCenter);
+}
 
-    // 面板
-    nat::DRAW_RECT(kPanelX + kPanelW / 2, kPanelY + kTopGap + totalH / 2, kPanelW, totalH, 15, 15, 15, 210, FALSE);
-    // 标题栏
-    nat::DRAW_RECT(kPanelX + kPanelW / 2, kPanelY + kTopGap + kTitleH / 2, kPanelW, kTitleH, 40, 90, 200, 235, FALSE);
-    const char* title = page == Page::Main ? "载具收藏" : page == Page::Lists ? "列表管理" : "载具操作";
-    drawText(kPanelX + kPanelW / 2, kPanelY + kTopGap + kTitleH / 2 - 0.012f, title, 0.36f, 255, 255, 255, true);
+// 圆角矩形近似：竖切 N 条细带，带宽按圆弧内缩（rad≈0.006 ≈ 9px@1440p，两端各 3 级阶梯）
+// 纯 DRAW_RECT 实现，不引入贴图流式加载（sprite 方案依赖纹理字典，Enhanced 上不可靠）
+static void drawRoundedStack(const Rect& r, int cr, int cg, int cb, int ca, float rad) {
+    const int N = 20;
+    float bh = r.h / N;
+    float cy = r.y + r.h / 2;
+    float edge = r.h / 2 - rad; // 圆角起始线
+    for (int i = 0; i < N; i++) {
+        float by = r.y + i * bh;
+        float ady = fabs(by + bh / 2 - cy);
+        float inset = 0;
+        if (ady > edge) {
+            float dz = ady - edge;
+            if (dz >= rad) inset = rad;
+            else inset = rad - sqrtf(rad * rad - dz * dz);
+        }
+        float x = r.x + inset;
+        float w = r.w - 2 * inset;
+        if (w <= 0.0005f) continue;
+        nat::DRAW_RECT(x + w / 2, by + bh / 2, w, bh, cr, cg, cb, ca, FALSE);
+    }
+}
+// 圆角 + 描边：外层描边色堆叠 + 内收描边厚度的填充堆叠
+static void drawRoundedBox(const Rect& r, int br, int bg, int bb, int fr, int fg, int fb) {
+    const float rad = 0.006f, t = 0.0014f;
+    drawRoundedStack(r, br, bg, bb, 235, rad);
+    Rect inner = { r.x + t, r.y + t, r.w - 2 * t, r.h - 2 * t };
+    drawRoundedStack(inner, fr, fg, fb, 225, std::max(0.0015f, rad - t));
+}
 
-    for (int i = 0; i < visible; i++) {
-        int idx = s_offset + i;
-        float rowTop = l.rowsTop + i * kRowH;
-        if (idx == s_sel)
-            nat::DRAW_RECT(kPanelX + kPanelW / 2, rowTop + kRowH / 2, kPanelW, kRowH, 60, 130, 240, 130, FALSE);
-        Item& it = l.items[idx];
-        std::string line = it.text + (it.sub.empty() ? "" : ("  " + it.sub));
-        drawText(kPanelX + 0.004f, rowTop + 0.004f, line, 0.31f, 235, 235, 235);
+// 外框 + 内填（两个矩形拼出描边单元格）
+static void drawBox(const Rect& r, int br, int bg, int bb, int ba,
+    int fr, int fg, int fb, int fa, float inset = 0.0013f) {
+    nat::DRAW_RECT(r.x + r.w / 2, r.y + r.h / 2, r.w, r.h, br, bg, bb, ba, FALSE);
+    nat::DRAW_RECT(r.x + r.w / 2, r.y + r.h / 2, r.w - 2 * inset, r.h - 2 * inset, fr, fg, fb, fa, FALSE);
+}
+
+enum class CellState { Normal, SelFocused, SelDim, Ghost };
+
+static void drawCell(const Rect& r, CellState st) {
+    switch (st) {
+    case CellState::SelFocused: drawBox(r, 90, 160, 255, 235, 45, 105, 225, 150); break;
+    case CellState::SelDim:     drawBox(r, 70, 110, 190, 200, 30, 70, 150, 70);   break;
+    case CellState::Ghost:      drawBox(r, 55, 55, 55, 110, 12, 12, 12, 120);    break;
+    default:                    drawBox(r, 110, 110, 110, 210, 16, 16, 16, 200); break;
+    }
+}
+
+static void drawMain(MainLayout& L) {
+    float panelH = (L.foot.y + L.foot.h) - kY;
+
+    // 面板底 + 标题栏
+    nat::DRAW_RECT(kX + kPanelW / 2, kY + panelH / 2, kPanelW, panelH, 10, 10, 10, 215, FALSE);
+    nat::DRAW_RECT(kX + kPanelW / 2, kY + kTitleH / 2, kPanelW, kTitleH, 40, 90, 200, 235, FALSE);
+    drawTextIn(L.title, "车辆保存器", 0.36f, 255, 255, 255, true);
+
+    // 按钮区（圆角、内容自适应宽度）
+    for (int i = 0; i < 2; i++) {
+        bool f = s_zone == Zone::Buttons && s_btnSel == i;
+        if (f) drawRoundedBox(L.btn[i], 70, 140, 255, 38, 80, 160);
+        else   drawRoundedBox(L.btn[i], 185, 185, 185, 12, 12, 12);
+        drawTextIn(L.btn[i], L.btnLabel[i], 0.30f,
+            f ? 255 : 225, f ? 255 : 225, f ? 255 : 225, true);
+    }
+
+    // Tab 区
+    for (int i = 0; i < 2; i++) {
+        bool active = (int)s_tab == i;
+        bool f = s_zone == Zone::Tabs && s_tabSel == i;
+        std::string label = i == 0 ? utf8Clip(s_store->activeListName(), 8) : "列表管理";
+        if (active) {
+            nat::DRAW_RECT(L.tab[i].x + L.tab[i].w / 2, L.tab[i].y + L.tab[i].h / 2,
+                L.tab[i].w, L.tab[i].h, 40, 90, 200, 235, FALSE);
+            drawTextIn(L.tab[i], label, 0.28f, 255, 255, 255, true);
+        } else {
+            drawBox(L.tab[i], f ? 70 : 110, f ? 140 : 110, f ? 255 : 110, 225, 20, 20, 20, 205);
+            drawTextIn(L.tab[i], label, 0.28f, 170, 170, 170, true);
+        }
+    }
+
+    if (s_tab == Tab::Vehicles) {
+        // 栏头
+        for (int i = 0; i < 2; i++) {
+            bool f = (i == 0 && s_zone == Zone::ColAll) || (i == 1 && s_zone == Zone::ColFix);
+            drawBox(L.head[i], f ? 70 : 110, f ? 140 : 110, f ? 255 : 110, 225, 30, 30, 30, 230);
+            drawTextIn(L.head[i], i == 0 ? "所有车辆" : "固定车辆", 0.30f, 235, 235, 235, true);
+        }
+        // 左栏行（所有车辆）
+        if (L.all.empty()) {
+            for (int i = 0; i < kMaxRows; i++)
+                drawCell({ L.colAll.x, L.colAll.y + i * kRowH, kColW, kRowH }, CellState::Ghost);
+            Rect first = { L.colAll.x, L.colAll.y, kColW, kRowH };
+            drawTextIn(first, "（空）F7 保存当前载具", 0.27f, 150, 150, 150, true);
+        } else {
+            for (int i = 0; i < kMaxRows; i++) {
+                int idx = s_offAll + i;
+                Rect r = { L.colAll.x, L.colAll.y + i * kRowH, kColW, kRowH };
+                if (idx >= (int)L.all.size()) { drawCell(r, CellState::Ghost); continue; }
+                bool sel = idx == s_selAll;
+                drawCell(r, sel ? (s_zone == Zone::ColAll ? CellState::SelFocused : CellState::SelDim)
+                                : CellState::Normal);
+                Item& it = L.all[idx];
+                drawTextIn(r, it.text + (it.sub.empty() ? "" : "  " + it.sub), 0.30f, 235, 235, 235);
+            }
+        }
+        // 右栏行（固定车辆）
+        if (L.fixed.empty()) {
+            for (int i = 0; i < kMaxRows; i++)
+                drawCell({ L.colFix.x, L.colFix.y + i * kRowH, kColW, kRowH }, CellState::Ghost);
+            Rect first = { L.colFix.x, L.colFix.y, kColW, kRowH };
+            drawTextIn(first, "（空）在左栏选中车辆后固定", 0.27f, 150, 150, 150, true);
+        } else {
+            for (int i = 0; i < kMaxRows; i++) {
+                int idx = s_offFix + i;
+                Rect r = { L.colFix.x, L.colFix.y + i * kRowH, kColW, kRowH };
+                if (idx >= (int)L.fixed.size()) { drawCell(r, CellState::Ghost); continue; }
+                bool sel = idx == s_selFix;
+                drawCell(r, sel ? (s_zone == Zone::ColFix ? CellState::SelFocused : CellState::SelDim)
+                                : CellState::Normal);
+                Item& it = L.fixed[idx];
+                drawTextIn(r, it.text + (it.sub.empty() ? "" : "  " + it.sub), 0.30f, 235, 235, 235);
+            }
+        }
+    } else {
+        // 列表管理：单栏
+        bool f = s_zone == Zone::ColLists;
+        Rect head = { kX + kPad, L.head[0].y, kPanelW - 2 * kPad, kHeadH };
+        drawBox(head, f ? 70 : 110, f ? 140 : 110, f ? 255 : 110, 225, 30, 30, 30, 230);
+        drawTextIn(head, "列表", 0.30f, 235, 235, 235, true);
+        for (int i = 0; i < kMaxRows; i++) {
+            int idx = s_offList + i;
+            Rect r = { head.x, head.y + kHeadH + i * kRowH, head.w, kRowH };
+            if (idx >= (int)L.lists.size()) { drawCell(r, CellState::Ghost); continue; }
+            bool sel = idx == s_selList;
+            drawCell(r, sel ? (s_zone == Zone::ColLists ? CellState::SelFocused : CellState::SelDim)
+                            : CellState::Normal);
+            Item& it = L.lists[idx];
+            drawTextIn(r, it.text, 0.30f, 235, 235, 235);
+        }
     }
 
     // 页脚提示
-    float footTop = l.rowsTop + visible * kRowH;
-    nat::DRAW_RECT(kPanelX + kPanelW / 2, footTop + kFooterH / 2, kPanelW, kFooterH, 25, 25, 25, 220, FALSE);
-    const char* hint =
-        page == Page::Main ? "左键=选择 滚轮=滚动 右键=关闭" :
-        page == Page::Lists ? "左键=选择 R=重命名 D=删除 右键=返回" :
-        "左键=选择 右键=返回";
-    drawText(kPanelX + kPanelW / 2, footTop + 0.006f, hint, 0.27f, 180, 180, 180, true);
+    nat::DRAW_RECT(L.foot.x + L.foot.w / 2, L.foot.y + L.foot.h / 2, L.foot.w, L.foot.h, 18, 18, 18, 225, FALSE);
+    const char* hint = s_tab == Tab::Vehicles
+        ? "Tab=切区域 ↑↓=选行 →=右栏 Enter=操作 右键=关闭"
+        : "Tab=切区域 Enter=切换列表 R=重命名 D×2=删除 右键=关闭";
+    drawTextIn(L.foot, hint, 0.24f, 180, 180, 180, true);
 
     // 鼠标支持：本帧显示原生光标（前端层，绘制在 HUD 菜单之上）
     nat::SET_MOUSE_CURSOR_THIS_FRAME();
 }
 
-// ---------- 鼠标（控制组 0：237 左键 / 238 右键 / 239-240 光标XY / 241-242 滚轮） ----------
-static void updateMouse(Page page) {
-    // 滚轮：移动可视窗口，并把选中行钳回可视区（与键盘导航共用 getLayout 钳位兜底）
-    bool wheelUp = nat::IS_DISABLED_CONTROL_JUST_PRESSED(0, 241) && s_offset > 0;
-    int itemCount = (int)buildItems(page).size();
-    bool wheelDown = nat::IS_DISABLED_CONTROL_JUST_PRESSED(0, 242) && s_offset + kMaxRows < itemCount;
-    if (wheelUp) s_offset--;
-    if (wheelDown) s_offset++;
-    if (wheelUp || wheelDown) {
-        if (s_sel < s_offset) s_sel = s_offset;
-        if (s_sel > s_offset + kMaxRows - 1) s_sel = s_offset + kMaxRows - 1;
+static void drawActions(ActionsLayout& L) {
+    float panelH = (L.foot.y + L.foot.h) - kY;
+    nat::DRAW_RECT(kX + 0.10f, kY + panelH / 2, 0.20f, panelH, 10, 10, 10, 215, FALSE);
+    const VehicleStore::Entry* e = s_store->findById(s_actionEntry);
+    nat::DRAW_RECT(L.title.x + L.title.w / 2, L.title.y + L.title.h / 2, L.title.w, L.title.h,
+        40, 90, 200, 235, FALSE);
+    drawTextIn(L.title, e ? utf8Clip(e->name, 10) : "(已删除)", 0.30f, 255, 255, 255, true);
+    for (int i = 0; i < L.count; i++) {
+        bool sel = i == s_actionSel;
+        drawCell(L.rows[i], sel ? CellState::SelFocused : CellState::Normal);
+        drawTextIn(L.rows[i], L.items[i].text, 0.30f, 235, 235, 235);
     }
+    nat::DRAW_RECT(L.foot.x + L.foot.w / 2, L.foot.y + L.foot.h / 2, L.foot.w, L.foot.h, 18, 18, 18, 225, FALSE);
+    drawTextIn(L.foot, "Enter=选择 Esc=返回", 0.24f, 180, 180, 180, true);
+    nat::SET_MOUSE_CURSOR_THIS_FRAME();
+}
 
-    Layout l = getLayout(page);
-    if (l.items.empty()) return;
+// ---------- 鼠标 ----------
+static void wheelCol(int& sel, int& off, int size, bool up) {
+    if (size <= 0) return;
+    int maxOff = size > kMaxRows ? size - kMaxRows : 0;
+    if (up && off > 0) off--;
+    if (!up && off < maxOff) off++;
+    if (sel < off) sel = off;
+    if (sel > off + kMaxRows - 1) sel = off + kMaxRows - 1;
+    if (sel > size - 1) sel = size - 1;
+}
+
+static void updateMouseMain(MainLayout& L) {
     float mx = nat::GET_CONTROL_NORMAL(0, 239);
     float my = nat::GET_CONTROL_NORMAL(0, 240);
 
-    // 光标是否落在行区内
-    bool inRows = mx >= kPanelX && mx <= kPanelX + kPanelW &&
-                  my >= l.rowsTop && my < l.rowsTop + l.visible * kRowH;
+    bool overElement = false;
+    bool overAll = false, overFix = false, overList = false;
 
-    // 悬停 = 高亮选中该行（与键盘高亮同一 s_sel，一套绘制）
-    if (inRows) {
-        int idx = s_offset + (int)((my - l.rowsTop) / kRowH);
-        if (idx < (int)l.items.size() && idx != s_sel) {
-            s_sel = idx;
+    for (int i = 0; i < 2; i++)
+        if (inRect(L.btn[i], mx, my)) { s_zone = Zone::Buttons; s_btnSel = i; overElement = true; }
+    for (int i = 0; i < 2; i++)
+        if (inRect(L.tab[i], mx, my)) { s_zone = Zone::Tabs; s_tabSel = i; overElement = true; }
+
+    if (s_tab == Tab::Vehicles && inRect(L.colAll, mx, my) && !L.all.empty()) {
+        overElement = overAll = true;
+        int idx = s_offAll + (int)((my - L.colAll.y) / kRowH);
+        if (idx >= (int)L.all.size()) idx = (int)L.all.size() - 1;
+        if (s_zone != Zone::ColAll || s_selAll != idx) { s_zone = Zone::ColAll; s_selAll = idx; }
+    }
+    if (s_tab == Tab::Vehicles && inRect(L.colFix, mx, my) && !L.fixed.empty()) {
+        overElement = overFix = true;
+        int idx = s_offFix + (int)((my - L.colFix.y) / kRowH);
+        if (idx >= (int)L.fixed.size()) idx = (int)L.fixed.size() - 1;
+        if (s_zone != Zone::ColFix || s_selFix != idx) { s_zone = Zone::ColFix; s_selFix = idx; }
+    }
+    if (s_tab == Tab::Lists && inRect(L.listRows, mx, my) && !L.lists.empty()) {
+        overElement = overList = true;
+        int idx = s_offList + (int)((my - L.listRows.y) / kRowH);
+        if (idx >= (int)L.lists.size()) idx = (int)L.lists.size() - 1;
+        if (s_zone != Zone::ColLists || s_selList != idx) {
+            s_zone = Zone::ColLists;
+            s_selList = idx;
             s_listDeleteConfirm = -1;
         }
     }
 
-    // 左键 = 选择（与 Enter 等效；点在行上才触发，面板外忽略）
+    // 滚轮：滚动光标所在的栏
+    if (overAll) {
+        if (nat::IS_DISABLED_CONTROL_JUST_PRESSED(0, 241)) wheelCol(s_selAll, s_offAll, (int)L.all.size(), true);
+        else if (nat::IS_DISABLED_CONTROL_JUST_PRESSED(0, 242)) wheelCol(s_selAll, s_offAll, (int)L.all.size(), false);
+    } else if (overFix) {
+        if (nat::IS_DISABLED_CONTROL_JUST_PRESSED(0, 241)) wheelCol(s_selFix, s_offFix, (int)L.fixed.size(), true);
+        else if (nat::IS_DISABLED_CONTROL_JUST_PRESSED(0, 242)) wheelCol(s_selFix, s_offFix, (int)L.fixed.size(), false);
+    } else if (overList) {
+        if (nat::IS_DISABLED_CONTROL_JUST_PRESSED(0, 241)) wheelCol(s_selList, s_offList, (int)L.lists.size(), true);
+        else if (nat::IS_DISABLED_CONTROL_JUST_PRESSED(0, 242)) wheelCol(s_selList, s_offList, (int)L.lists.size(), false);
+    }
+
+    // 左键 = 激活悬停元素（面板外/无元素处忽略）
     if (nat::IS_DISABLED_CONTROL_JUST_PRESSED(0, 237)) {
-        if (inRows) {
-            int idx = s_offset + (int)((my - l.rowsTop) / kRowH);
-            if (idx < (int)l.items.size()) activateItem(page, l.items[idx]);
-        }
+        if (overElement) activateZone(L);
         return;
     }
-    // 右键 = Esc（返回上一页 / 关闭菜单）
-    if (nat::IS_DISABLED_CONTROL_JUST_PRESSED(0, 238)) {
-        if (page == Page::Main) setPage(Page::None);
-        else setPage(Page::Main);
+    // 右键 = 关闭菜单
+    if (nat::IS_DISABLED_CONTROL_JUST_PRESSED(0, 238)) setPage(Page::None);
+}
+
+static void updateMouseActions(ActionsLayout& L) {
+    float mx = nat::GET_CONTROL_NORMAL(0, 239);
+    float my = nat::GET_CONTROL_NORMAL(0, 240);
+    bool overElement = false;
+    for (int i = 0; i < L.count; i++)
+        if (inRect(L.rows[i], mx, my)) { s_actionSel = i; overElement = true; }
+    if (nat::IS_DISABLED_CONTROL_JUST_PRESSED(0, 237)) {
+        if (overElement) activateAction(L.items[s_actionSel]);
+        return;
     }
+    if (nat::IS_DISABLED_CONTROL_JUST_PRESSED(0, 238)) setPage(Page::Main);
 }
 
 // ---------- 每帧 tick ----------
@@ -391,11 +770,21 @@ void menu::tick() {
             continue;
         }
         if (vk == VK_F7) { startSaveFlow(); continue; }
-        if (s_page != Page::None) handleKey(vk, s_page);
+        if (s_page == Page::Main) handleKeyMain(vk);
+        else if (s_page == Page::Actions) handleKeyActions(vk);
     }
 
-    if (s_page != Page::None && s_kb == Kb::None && !s_busy) {
-        updateMouse(s_page); // 鼠标：悬停/滚轮/点击（可能改 s_sel/s_offset 或激活条目）
-        drawMenu();
+    if (s_page == Page::Main && s_kb == Kb::None && !s_busy) {
+        MainLayout L;
+        computeMainLayout(L);
+        updateMouseMain(L);
+        computeMainLayout(L); // 鼠标可能改了滚动/选中，重算可视数后再绘制
+        drawMain(L);
+    } else if (s_page == Page::Actions && s_kb == Kb::None && !s_busy) {
+        ActionsLayout L;
+        computeActionsLayout(L);
+        updateMouseActions(L);
+        computeActionsLayout(L);
+        drawActions(L);
     }
 }
