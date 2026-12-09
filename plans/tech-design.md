@@ -217,9 +217,11 @@ identify(veh):
 
 ## 11. 已知问题与后续方向（对齐 mvp.md）
 
-1. 自定义 RGB 车漆（natives 已调研：`GET_IS_VEHICLE_*_COLOUR_CUSTOM` + `GET/SET/CLEAR_VEHICLE_CUSTOM_*_COLOUR`）
-2. LSC 预览门控（改车王位置启发式：5 家 LSC + Benny's 坐标表，≤50m 视为在店；店内只更新内存，出店/下车 flush）——2.5s 去抖已缓解大部分，门控是彻底方案
-3. enveff 量化（round(x*255)/255）
+**M3 已决定放弃（2026-12-10）**，三项不再实施：
+1. 自定义 RGB 车漆——故事模式改车王无 RGB 自选盘，该状态不可自然产生；natives 调研留存（`GET_IS_VEHICLE_*_COLOUR_CUSTOM` + `GET/SET/CLEAR_VEHICLE_CUSTOM_*_COLOUR`），将来若需要可按此实现
+2. LSC 预览门控（位置启发式：门店坐标表 + 店内暂停提交）——**与实时保存语义冲突**：玩家完全可能开出改车王后立即关游戏，门控的延迟提交会丢数据；2.5s 去抖已缓解快速浏览场景，保留现状
+3. enveff 量化——游戏内部已按 1/255 精度存储（实测 SET→GET 回读一致），diff 噪音可忽略
+
 4. util.cpp 中 `utf8ToGame/gameToUtf8` 已弃用未删除；`fetch_deps.cmd` 仍克隆已不再使用的 imgui（可精简）
 
 **低优先（已降级，2026-12-10）**：自动恢复/上车收养（车型+车牌）——仅在使用"收藏真实世界车辆"场景有价值；当前召唤流不依赖跨会话识别（召唤车为任务实体，重启即消失，实测召唤→还原链路正确），暂缓。若将来开始收藏真实世界车辆再加回。
