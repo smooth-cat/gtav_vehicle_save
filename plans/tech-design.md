@@ -59,15 +59,19 @@ GTA5 进程
 ```jsonc
 {
   "model": "<显示名>", "model_hash": 486987393, "plate": "67OGO843", "category": 2,
+  "plate_index": 0,                       // 车牌样式 0-5（2026-12-11 新增；-1=旧档跳过）
+  "roof_state": 0,                        // 敞篷顶篷 0=关 2=开（新增；-1=跳过）
   "colors": { "primary": 3, "secondary": 3, "pearl": 23, "wheel_color": 156,
               "interior": 0, "dashboard": 0, "enveff": 0.376 },
   "mods":   { "kit": 0, "custom_tires": false,
               "items": { "<modType>": <idx> },        // 全量 map（int 键手动转字符串，nlohmann 不支持 int 键）
               "variations": { "23": 1 }, "extras": { "12": true } },
-  "wheels": { "type": 3, "bulletproof": false,
+  // "kit" 键保留但恒写 0、读取端忽略：modkit 不再持久化（GET 是全局 id，SET 只认每车序号 0）
+  "wheels": { "type": 3, "bulletproof": false, "drift_tires": false,
               "smoke_color": [255,255,255], "smoke_enabled": false },
   "toggles": { "neon": [f,f,f,f], "neon_color": [255,0,255], "xenon": false,
-               "turbo": false, "window_tint": -1, "livery": -1, "livery2": -1 }
+               "xenon_color": -1, "turbo": false, "window_tint": -1,
+               "livery": -1, "livery2": -1 }      // xenon_color 0-12，255/未设置→-1 跳过（新增）
 }
 ```
 
@@ -96,11 +100,13 @@ GTA5 进程
 | 珍珠/轮毂色 | `GET_VEHICLE_EXTRA_COLOURS(veh, int*, int*)` | 输出指针 |
 | 内饰/仪表台色 | `GET_VEHICLE_EXTRA_COLOUR_5/6(veh, int*)` | **输出指针**（曾因传值崩溃） |
 | enveff | `GET_VEHICLE_ENVEFF_SCALE(veh)` → float | 未量化（已知噪音源） |
-| mod kit | `GET_VEHICLE_MOD_KIT(veh)` | **65535(0xFFFF) 钳位为 0** |
+| mod kit | ~~`GET_VEHICLE_MOD_KIT`~~ **不再持久化**（2026-12-11） | GET 返回全局 kit id（如 95/104），SET 只接受每车序号 0，回传会导致改装应用整体失效 |
 | 改装件 | `GET_NUM_VEHICLE_MODS(veh,t)` × t=0..49 → `GET_VEHICLE_MOD` → `GET_VEHICLE_MOD_VARIATION`(仅 t=23/24) | idx<0 跳过；t=23 的 variation 同时写入 customTires（轮胎 variation 即自定义胎纹标志） |
 | extras | `DOES_EXTRA_EXIST` + `IS_VEHICLE_EXTRA_TURNED_ON` × i=0..15 | |
-| 轮子 | `GET_VEHICLE_WHEEL_TYPE`、`GET_VEHICLE_TYRES_CAN_BURST`（取反=防爆胎）、`GET_VEHICLE_TYRE_SMOKE_COLOR(veh,int*,int*,int*)` | |
-| 开关 | `IS_TOGGLE_MOD_ON`（18 涡轮/20 烟雾/22 氙气） | |
+| 轮子 | `GET_VEHICLE_WHEEL_TYPE`、`GET_VEHICLE_TYRES_CAN_BURST`（取反=防爆胎）、`GET_DRIFT_TYRES_SET`（漂移胎）、`GET_VEHICLE_TYRE_SMOKE_COLOR(veh,int*,int*,int*)` | |
+| 开关 | `IS_TOGGLE_MOD_ON`（18 涡轮/20 烟雾/22 氙气）+ `GET_VEHICLE_XENON_LIGHT_COLOR_INDEX`（0-12，255→-1 跳过） | |
+| 车牌样式 | `GET_VEHICLE_NUMBER_PLATE_TEXT_INDEX`（0-5，越界→-1 跳过） | 不在 mod 槽位体系内 |
+| 敞篷顶篷 | `IS_VEHICLE_A_CONVERTIBLE(F)` → `GET_CONVERTIBLE_ROOF_STATE`（仅记 0=关/2=开，过渡态跳过） | 不在 mod 槽位体系内 |
 | 霓虹 | `GET_VEHICLE_NEON_ENABLED(veh,i)` ×4 + `GET_VEHICLE_NEON_COLOUR(veh,int*,int*,int*)` | |
 | 贴膜/涂装 | `GET_VEHICLE_WINDOW_TINT` / `GET_VEHICLE_LIVERY` / `GET_VEHICLE_LIVERY2` | -1 = 跳过 |
 
@@ -113,17 +119,21 @@ GTA5 进程
 ### 4.2 apply（顺序敏感）
 
 ```
-SET_VEHICLE_MOD_KIT（65535/负值钳 0）
-→ SET_VEHICLE_NUMBER_PLATE_TEXT
+SET_VEHICLE_MOD_KIT(veh, 0)   ← 固定 0（SET 只接受每车 kit 序号；快照里 GET 的
+                                全局 kit id 如 95 回传会静默失效并连带所有改装失败）
+→ SET_VEHICLE_NUMBER_PLATE_TEXT（非空）+ SET_VEHICLE_NUMBER_PLATE_TEXT_INDEX（≥0）
 → SET_VEHICLE_WHEEL_TYPE（先轮型再改装件，防覆盖）
-→ SET_VEHICLE_TYRES_CAN_BURST(=!防爆胎)
-→ 逐个 SET_VEHICLE_MOD(t, idx, customTires)
+→ SET_VEHICLE_TYRES_CAN_BURST(=!防爆胎) + SET_DRIFT_TYRES(漂移胎)
+→ 逐个 SET_VEHICLE_MOD(t, idx, ct)：ct 仅对 23 传 customTires / 24 传各自
+   variation（缺省回退 customTires 兼容旧档），其余槽位恒 FALSE
 → TOGGLE_VEHICLE_MOD 18/22/20 + SET_VEHICLE_TYRE_SMOKE_COLOR
+   + SET_VEHICLE_XENON_LIGHT_COLOR_INDEX（开氙气且 ≥0 时）
 → SET_VEHICLE_NEON_ENABLED ×4 + SET_VEHICLE_NEON_COLOUR
 → SET_VEHICLE_COLOURS + SET_VEHICLE_EXTRA_COLOURS + SET_VEHICLE_EXTRA_COLOUR_5/6
 → SET_VEHICLE_WINDOW_TINT（≥0）+ SET_VEHICLE_LIVERY/2（≥0）
 → SET_VEHICLE_EXTRA × extras
 → SET_VEHICLE_ENVEFF_SCALE（≥0）
+→ 敞篷顶篷：IS_VEHICLE_A_CONVERTIBLE(F) 且 roofState≥0 → RAISE/LOWER(instant)
 → 收尾：SET_VEHICLE_DIRT_LEVEL(0)、SET_VEHICLE_HAS_BEEN_OWNED_BY_PLAYER(TRUE)
 ```
 
@@ -160,9 +170,16 @@ identify(veh):
       → 非船 SET_VEHICLE_ON_GROUND_PROPERLY
       heading = spawnHeadingForClass(cls, atan2f(dx,dy)·57.296)：
         摩托/自行车/飞机 = a+180（车头朝玩家）；其余 = a-90（左侧驾驶位朝玩家）
-[7/8] apply(snapshot)（verbose）→ **归一化回读**：立即 capture 一次，
-      有差异则 logDiff 逐字段打印（verbose）并采纳回读值（防伪差异反复写盘；
-      实测案例：LSC 临时挂的 modKit 104 新车上 SET 后 GET 仍回 0）
+[7/8] apply(snapshot)（verbose）→ **改装落盘校验**：modsAppliedOk 逐项回读
+      （改装件槽值/轮组 variation/轮型/涡轮·氙气·胎烟开关/车牌样式），
+      不一致则 WAIT(0) 重试 apply（≤5 次）——Enhanced 上 CREATE_VEHICLE 同帧的
+      SET 可能被静默丢弃（2026-12-11 实测：远途 R 尾翼/轮毂/侧裙全丢，且 kit
+      回传 95 加剧了失败）；重试仍失败 → toast 警告，绝不静默
+      → **归一化回读**：立即 capture 一次，有差异则 logDiff 逐字段打印（verbose）；
+      **仅当回读的改装项 ⊇ 存储项时才采纳回读值**——应用失败时的新车必然缺改装，
+      直接采信会把存档里的改装永久清空（同日实测事故：尾翼数据被抹）；不采纳时
+      保留原快照并记日志。防伪差异反复写盘的初衷不变（实测案例：
+      LSC 临时挂的 modKit 104 新车上 SET 后 GET 仍回 0，modKit 已不持久化）
 [8/8] SET_VEHICLE_ENGINE_ON(false) + SET_VEHICLE_DOORS_LOCKED(1=解锁) + bind(新句柄)
 ```
 

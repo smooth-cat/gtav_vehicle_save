@@ -15,6 +15,8 @@ public:
     // 快照
     static bool capture(Vehicle veh, VehicleSnapshot& out);
     static void apply(Vehicle veh, const VehicleSnapshot& snap);
+    // 召唤后的改装落盘校验（Enhanced 同帧 SET 可能被静默丢弃）
+    static bool modsAppliedOk(Vehicle veh, const VehicleSnapshot& snap);
 
     // 会话内识别：entityMap → Decorator → store 查证
     int identify(Vehicle veh) const;

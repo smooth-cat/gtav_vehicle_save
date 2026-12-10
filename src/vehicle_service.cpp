@@ -1,6 +1,7 @@
 #include "vehicle_service.h"
 #include "vehicle_types.h"
 #include "natives.h"
+#include "globals.h"
 #include "log.h"
 
 #include <cmath>
@@ -64,8 +65,6 @@ static void logDiff(const char* tag, const VehicleSnapshot& a, const VehicleSnap
         vlog::line("diff[%s] dashboard %d -> %d", tag, a.dashboardColor, b.dashboardColor);
     if (a.enveffScale != b.enveffScale)
         vlog::line("diff[%s] enveff %.6f -> %.6f", tag, a.enveffScale, b.enveffScale);
-    if (a.modKit != b.modKit)
-        vlog::line("diff[%s] modKit %d -> %d", tag, a.modKit, b.modKit);
     {
         std::map<int, int> au = a.mods, bu = b.mods;
         for (auto& kv : au) bu[kv.first];
@@ -98,6 +97,8 @@ static void logDiff(const char* tag, const VehicleSnapshot& a, const VehicleSnap
         vlog::line("diff[%s] customTires %d -> %d", tag, (int)a.customTires, (int)b.customTires);
     if (a.bulletproofTires != b.bulletproofTires)
         vlog::line("diff[%s] bulletproof %d -> %d", tag, (int)a.bulletproofTires, (int)b.bulletproofTires);
+    if (a.driftTires != b.driftTires)
+        vlog::line("diff[%s] driftTires %d -> %d", tag, (int)a.driftTires, (int)b.driftTires);
     if (a.smokeR != b.smokeR || a.smokeG != b.smokeG || a.smokeB != b.smokeB)
         vlog::line("diff[%s] smokeColor (%d,%d,%d) -> (%d,%d,%d)", tag,
             a.smokeR, a.smokeG, a.smokeB, b.smokeR, b.smokeG, b.smokeB);
@@ -111,6 +112,8 @@ static void logDiff(const char* tag, const VehicleSnapshot& a, const VehicleSnap
             a.neonR, a.neonG, a.neonB, b.neonR, b.neonG, b.neonB);
     if (a.xenon != b.xenon)
         vlog::line("diff[%s] xenon %d -> %d", tag, (int)a.xenon, (int)b.xenon);
+    if (a.xenonColor != b.xenonColor)
+        vlog::line("diff[%s] xenonColor %d -> %d", tag, a.xenonColor, b.xenonColor);
     if (a.turbo != b.turbo)
         vlog::line("diff[%s] turbo %d -> %d", tag, (int)a.turbo, (int)b.turbo);
     if (a.windowTint != b.windowTint)
@@ -119,6 +122,10 @@ static void logDiff(const char* tag, const VehicleSnapshot& a, const VehicleSnap
         vlog::line("diff[%s] livery %d -> %d", tag, a.livery, b.livery);
     if (a.livery2 != b.livery2)
         vlog::line("diff[%s] livery2 %d -> %d", tag, a.livery2, b.livery2);
+    if (a.plateIndex != b.plateIndex)
+        vlog::line("diff[%s] plateIndex %d -> %d", tag, a.plateIndex, b.plateIndex);
+    if (a.roofState != b.roofState)
+        vlog::line("diff[%s] roofState %d -> %d", tag, a.roofState, b.roofState);
 }
 
 Vehicle currentPlayerVehicle() {
@@ -225,8 +232,8 @@ bool VehicleService::capture(Vehicle veh, VehicleSnapshot& out) {
         out.colorPrimary, out.colorSecondary, out.pearlColor, out.wheelColor,
         out.interiorColor, out.dashboardColor, out.enveffScale);
 
-    int mk = nat::GET_VEHICLE_MOD_KIT(veh);
-    out.modKit = (mk == 0xFFFF || mk < 0) ? 0 : mk; // 无 kit 的车返回 65535，存默认 0
+    // modkit 不再采集：GET_VEHICLE_MOD_KIT 返回全局 kit id（如 95/104），
+    // SET_VEHICLE_MOD_KIT 只接受每车序号 0，该值无法持久化复现（见 apply 注释）
     for (int t = 0; t <= 49; t++) {
         int count = nat::GET_NUM_VEHICLE_MODS(veh, t);
         if (count <= 0) continue;
@@ -237,7 +244,7 @@ bool VehicleService::capture(Vehicle veh, VehicleSnapshot& out) {
         }
         if (t == 23) out.customTires = nat::GET_VEHICLE_MOD_VARIATION(veh, t) != 0; // 轮胎 variation 标志即"自定义胎纹"
     }
-    if (vb) vlog::line("capture [4/7] modkit=%d mods=%d", out.modKit, (int)out.mods.size());
+    if (vb) vlog::line("capture [4/7] mods=%d", (int)out.mods.size());
 
     for (int i = 0; i <= 15; i++) {
         if (nat::DOES_EXTRA_EXIST(veh, i))
@@ -247,6 +254,7 @@ bool VehicleService::capture(Vehicle veh, VehicleSnapshot& out) {
 
     out.wheelType = nat::GET_VEHICLE_WHEEL_TYPE(veh);
     out.bulletproofTires = !nat::GET_VEHICLE_TYRES_CAN_BURST(veh);
+    out.driftTires = nat::GET_DRIFT_TYRES_SET(veh) != 0;
     {
         int r = 0, g = 0, b2 = 0;
         nat::GET_VEHICLE_TYRE_SMOKE_COLOR(veh, &r, &g, &b2);
@@ -255,8 +263,14 @@ bool VehicleService::capture(Vehicle veh, VehicleSnapshot& out) {
     out.smokeEnabled = nat::IS_TOGGLE_MOD_ON(veh, 20) != 0;
     out.turbo = nat::IS_TOGGLE_MOD_ON(veh, 18) != 0;
     out.xenon = nat::IS_TOGGLE_MOD_ON(veh, 22) != 0;
-    if (vb) vlog::line("capture [6/7] wheelType=%d bulletproof=%d smoke=%d turbo=%d xenon=%d",
-        out.wheelType, (int)out.bulletproofTires, (int)out.smokeEnabled, (int)out.turbo, (int)out.xenon);
+    out.xenonColor = -1;
+    if (out.xenon) {
+        int xc = nat::GET_VEHICLE_XENON_LIGHT_COLOR_INDEX(veh);
+        out.xenonColor = (xc >= 0 && xc <= 12) ? xc : -1; // 255 = 未设置
+    }
+    if (vb) vlog::line("capture [6/7] wheelType=%d bulletproof=%d drift=%d smoke=%d turbo=%d xenon=%d/%d",
+        out.wheelType, (int)out.bulletproofTires, (int)out.driftTires, (int)out.smokeEnabled,
+        (int)out.turbo, (int)out.xenon, out.xenonColor);
 
     for (int i = 0; i < 4; i++) out.neon[i] = nat::GET_VEHICLE_NEON_ENABLED(veh, i) != 0;
     {
@@ -268,9 +282,18 @@ bool VehicleService::capture(Vehicle veh, VehicleSnapshot& out) {
     out.windowTint = nat::GET_VEHICLE_WINDOW_TINT(veh);
     out.livery = nat::GET_VEHICLE_LIVERY(veh);
     out.livery2 = nat::GET_VEHICLE_LIVERY2(veh);
-    if (vb) vlog::line("capture [7/7] neon=%d%d%d%d tint=%d livery=%d/%d done",
+    {
+        int pi = nat::GET_VEHICLE_NUMBER_PLATE_TEXT_INDEX(veh);
+        out.plateIndex = (pi >= 0 && pi <= 5) ? pi : -1;
+    }
+    out.roofState = -1;
+    if (nat::IS_VEHICLE_A_CONVERTIBLE(veh, FALSE)) {
+        int st = nat::GET_CONVERTIBLE_ROOF_STATE(veh);
+        out.roofState = (st == 0 || st == 2) ? st : -1; // 过渡态 1/3 跳过，等稳定后再由同步采到
+    }
+    if (vb) vlog::line("capture [7/7] neon=%d%d%d%d tint=%d livery=%d/%d plateIdx=%d roof=%d done",
         (int)out.neon[0], (int)out.neon[1], (int)out.neon[2], (int)out.neon[3],
-        out.windowTint, out.livery, out.livery2);
+        out.windowTint, out.livery, out.livery2, out.plateIndex, out.roofState);
     return true;
 }
 
@@ -279,19 +302,35 @@ bool VehicleService::capture(Vehicle veh, VehicleSnapshot& out) {
 void VehicleService::apply(Vehicle veh, const VehicleSnapshot& s) {
     if (!veh || !nat::DOES_ENTITY_EXIST(veh)) return;
 
-    // 无 mod kit 的车 capture 到 0xFFFF(65535)，写回前钳到默认 0
-    int modKit = (s.modKit == 0xFFFF || s.modKit < 0) ? 0 : s.modKit;
-    nat::SET_VEHICLE_MOD_KIT(veh, modKit);
+    // kit 固定挂 0：SET_VEHICLE_MOD_KIT 只接受每车 kit 序号（0 起），
+    // 快照里的 GET 值是全局 kit id（如 95），回传会静默失效并连带
+    // 所有 SET_VEHICLE_MOD 失效（实测：远途 R 尾翼等改装全丢）。
+    // 新建载具自带正确 kit，显式挂 0 与 trainer/FiveM 的通用做法一致。
+    nat::SET_VEHICLE_MOD_KIT(veh, 0);
     if (!s.plate.empty()) nat::SET_VEHICLE_NUMBER_PLATE_TEXT(veh, s.plate.c_str());
+    if (s.plateIndex >= 0) nat::SET_VEHICLE_NUMBER_PLATE_TEXT_INDEX(veh, s.plateIndex);
 
     if (s.wheelType >= 0) nat::SET_VEHICLE_WHEEL_TYPE(veh, s.wheelType);
     nat::SET_VEHICLE_TYRES_CAN_BURST(veh, !s.bulletproofTires);
+    nat::SET_DRIFT_TYRES(veh, s.driftTires ? TRUE : FALSE);
 
-    // 改装件（在轮子类型之后写，避免覆盖）
-    for (auto& [t, idx] : s.mods) nat::SET_VEHICLE_MOD(veh, t, idx, s.customTires ? TRUE : FALSE);
+    // 改装件（在轮子类型之后写，避免覆盖）。
+    // customTires 参数只对 23/24 车轮有意义：23 = customTires（胎纹），
+    // 24（摩托后轮）用各自的 variation，缺省回退 customTires（旧档兼容）。
+    for (auto& [t, idx] : s.mods) {
+        BOOL ct = FALSE;
+        if (t == 23) ct = s.customTires ? TRUE : FALSE;
+        else if (t == 24) {
+            auto it = s.modVariation.find(24);
+            ct = (it != s.modVariation.end()) ? (it->second ? TRUE : FALSE)
+                                              : (s.customTires ? TRUE : FALSE);
+        }
+        nat::SET_VEHICLE_MOD(veh, t, idx, ct);
+    }
 
     nat::TOGGLE_VEHICLE_MOD(veh, 18, s.turbo ? TRUE : FALSE);
     nat::TOGGLE_VEHICLE_MOD(veh, 22, s.xenon ? TRUE : FALSE);
+    if (s.xenon && s.xenonColor >= 0) nat::SET_VEHICLE_XENON_LIGHT_COLOR_INDEX(veh, s.xenonColor);
     nat::TOGGLE_VEHICLE_MOD(veh, 20, s.smokeEnabled ? TRUE : FALSE);
     nat::SET_VEHICLE_TYRE_SMOKE_COLOR(veh, s.smokeR, s.smokeG, s.smokeB);
 
@@ -311,9 +350,45 @@ void VehicleService::apply(Vehicle veh, const VehicleSnapshot& s) {
 
     if (s.enveffScale >= 0.0f) nat::SET_VEHICLE_ENVEFF_SCALE(veh, s.enveffScale);
 
+    // 敞篷顶篷（最后做，避免触发开合动画时被后续设置打断；instant 立即到位）
+    if (s.roofState >= 0 && nat::IS_VEHICLE_A_CONVERTIBLE(veh, FALSE)) {
+        if (s.roofState == 2) nat::LOWER_CONVERTIBLE_ROOF(veh, TRUE);
+        else nat::RAISE_CONVERTIBLE_ROOF(veh, TRUE);
+    }
+
     // 收尾
     nat::SET_VEHICLE_DIRT_LEVEL(veh, 0.0f);
     nat::SET_VEHICLE_HAS_BEEN_OWNED_BY_PLAYER(veh, TRUE);
+}
+
+// ---------- apply 校验 ----------
+
+// 召唤后的改装落盘校验：Enhanced 上在 CREATE_VEHICLE 同帧做 SET 可能被静默丢弃，
+// 这里逐项回读比对（不含颜色等必然幂等的项）
+static bool appliedWheelVariation(const VehicleSnapshot& s, int slot) {
+    if (slot == 23) return s.customTires;
+    auto it = s.modVariation.find(24);
+    if (it != s.modVariation.end()) return it->second != 0;
+    return s.customTires; // 旧档缺 variation 时回退（与 apply 一致）
+}
+
+bool VehicleService::modsAppliedOk(Vehicle veh, const VehicleSnapshot& s) {
+    if (!veh || !nat::DOES_ENTITY_EXIST(veh)) return false;
+    for (auto& [t, idx] : s.mods) {
+        if (nat::GET_VEHICLE_MOD(veh, t) != idx) return false;
+        if ((t == 23 || t == 24)
+            && ((nat::GET_VEHICLE_MOD_VARIATION(veh, t) != 0) != appliedWheelVariation(s, t)))
+            return false; // 轮组 variation（含自定义胎纹）
+    }
+    if (s.wheelType >= 0 && nat::GET_VEHICLE_WHEEL_TYPE(veh) != s.wheelType) return false;
+    if (nat::IS_TOGGLE_MOD_ON(veh, 18) != (s.turbo ? TRUE : FALSE)) return false;
+    if (nat::IS_TOGGLE_MOD_ON(veh, 22) != (s.xenon ? TRUE : FALSE)) return false;
+    if (nat::IS_TOGGLE_MOD_ON(veh, 20) != (s.smokeEnabled ? TRUE : FALSE)) return false;
+    if (s.plateIndex >= 0) {
+        int pi = nat::GET_VEHICLE_NUMBER_PLATE_TEXT_INDEX(veh);
+        if (pi != s.plateIndex) return false;
+    }
+    return true;
 }
 
 // ---------- summon ----------
@@ -430,20 +505,44 @@ bool VehicleService::summon(VehicleStore& store, int entryId, std::string& err) 
 
     vlog::line("summon [7/8] applying snapshot (verbose)");
     apply(veh, entry->snap);
+    // 校验改装是否真正落上：Enhanced 上 CREATE_VEHICLE 同帧的 SET 可能被静默丢弃
+    // （实测：远途 R 尾翼/轮毂/侧裙全丢）。失败则隔帧重试（最多 5 次），
+    // 仍失败弹警告——绝不静默吞掉，也绝不让归一化把残缺状态写回存档。
+    bool appliedOk = modsAppliedOk(veh, entry->snap);
+    for (int retry = 0; !appliedOk && retry < 5; retry++) {
+        WAIT(0);
+        apply(veh, entry->snap);
+        appliedOk = modsAppliedOk(veh, entry->snap);
+    }
+    if (!appliedOk) {
+        vlog::line("summon: mod apply verification FAILED after retries (keep stored snapshot)");
+        showToast("警告：改装未能确认应用，请开去改车行核对", 2);
+    }
     nat::SET_VEHICLE_ENGINE_ON(veh, FALSE, TRUE, FALSE);
     nat::SET_VEHICLE_DOORS_LOCKED(veh, 1); // 1 = 解锁
     bind(veh, entryId);
 
     // 归一化：立即回读消除 apply/capture 非幂等差异，
-    // 避免上车即弹"已同步"伪 toast，也防止把假差异反复写盘
+    // 避免上车即弹"已同步"伪 toast，也防止把假差异反复写盘。
+    // 防破坏保护：仅当回读快照的改装项完整覆盖存储项时才采信；
+    // 应用失败时的新车必然缺改装（实测曾把尾翼等数据永久清空），此时保留原快照。
     {
         VehicleSnapshot norm;
         if (capture(veh, norm) && !(norm == entry->snap)) {
             logDiff("summon", entry->snap, norm);
-            for (auto& e : store.entries())
-                if (e.id == entryId) { e.snap = norm; break; }
-            if (!store.flushActive())
-                vlog::line("summon: normalized snapshot flush FAILED (dirty, will retry)");
+            bool modsCovered = true;
+            for (auto& [t, idx] : entry->snap.mods) {
+                auto it2 = norm.mods.find(t);
+                if (it2 == norm.mods.end() || it2->second != idx) { modsCovered = false; break; }
+            }
+            if (modsCovered) {
+                for (auto& e : store.entries())
+                    if (e.id == entryId) { e.snap = norm; break; }
+                if (!store.flushActive())
+                    vlog::line("summon: normalized snapshot flush FAILED (dirty, will retry)");
+            } else {
+                vlog::line("summon: normalization SKIPPED — read-back missing mods, keep stored snapshot");
+            }
         }
     }
 

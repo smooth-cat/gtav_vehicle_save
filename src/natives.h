@@ -147,6 +147,29 @@ inline int GET_VEHICLE_WHEEL_TYPE(Vehicle veh) {
     if (!requireNative(0xB3ED1BFB4BE636DC)) return -1;
     return invoke<int>(0xB3ED1BFB4BE636DC, veh);
 }
+// 车牌样式（底色/边框 0-5；1 黄黑 2 黄蓝 0/3/4 白蓝 5 Yankton）
+inline int GET_VEHICLE_NUMBER_PLATE_TEXT_INDEX(Vehicle veh) {
+    if (!requireNative(0xF11BC2DD9A3E7195)) return -1;
+    return invoke<int>(0xF11BC2DD9A3E7195, veh);
+}
+// 氙气灯颜色 0-12；255 = 未设置（需先开氙气）
+inline int GET_VEHICLE_XENON_LIGHT_COLOR_INDEX(Vehicle veh) {
+    if (!requireNative(0x3DFF319A831E0CDB)) return -1;
+    return invoke<int>(0x3DFF319A831E0CDB, veh);
+}
+// 敞篷顶篷状态：0=关 1=降下中 2=开 3=升起中
+inline int GET_CONVERTIBLE_ROOF_STATE(Vehicle veh) {
+    if (!requireNative(0xF8C397922FC03F41)) return -1;
+    return invoke<int>(0xF8C397922FC03F41, veh);
+}
+inline BOOL IS_VEHICLE_A_CONVERTIBLE(Vehicle veh, BOOL checkRoofExtras) {
+    if (!requireNative(0x52F357A30698BCCE)) return FALSE;
+    return invoke<BOOL>(0x52F357A30698BCCE, veh, checkRoofExtras);
+}
+inline BOOL GET_DRIFT_TYRES_SET(Vehicle veh) {
+    if (!requireNative(0x2F5A72430E78C8D3)) return FALSE;
+    return invoke<BOOL>(0x2F5A72430E78C8D3, veh);
+}
 
 // ---------- vehicle apply (spawn / sync) ----------
 inline void SET_VEHICLE_COLOURS(Vehicle veh, int primary, int secondary) { if (requireNative(0x4F1D4BE3A7F24601)) invoke<Void>(0x4F1D4BE3A7F24601, veh, primary, secondary); }
@@ -167,6 +190,11 @@ inline void SET_VEHICLE_EXTRA(Vehicle veh, int extraId, BOOL disabled) { if (req
 inline void SET_VEHICLE_ENVEFF_SCALE(Vehicle veh, float fade) { if (requireNative(0x3AFDC536C3D01674)) invoke<Void>(0x3AFDC536C3D01674, veh, fade); }
 inline void SET_VEHICLE_WHEEL_TYPE(Vehicle veh, int wheelType) { if (requireNative(0x487EB21CC7295BA1)) invoke<Void>(0x487EB21CC7295BA1, veh, wheelType); }
 inline void SET_VEHICLE_NUMBER_PLATE_TEXT(Vehicle veh, const char* text) { if (requireNative(0x95A88F0B409CDA47)) invoke<Void>(0x95A88F0B409CDA47, veh, text); }
+inline void SET_VEHICLE_NUMBER_PLATE_TEXT_INDEX(Vehicle veh, int plateIndex) { if (requireNative(0x9088EB5A43FFB0A1)) invoke<Void>(0x9088EB5A43FFB0A1, veh, plateIndex); }
+inline void SET_VEHICLE_XENON_LIGHT_COLOR_INDEX(Vehicle veh, int colorIndex) { if (requireNative(0xE41033B25D003A07)) invoke<Void>(0xE41033B25D003A07, veh, colorIndex); }
+inline void RAISE_CONVERTIBLE_ROOF(Vehicle veh, BOOL instantly) { if (requireNative(0x8F5FB35D7E88FC70)) invoke<Void>(0x8F5FB35D7E88FC70, veh, instantly); }
+inline void LOWER_CONVERTIBLE_ROOF(Vehicle veh, BOOL instantly) { if (requireNative(0xDED51F703D0FA83D)) invoke<Void>(0xDED51F703D0FA83D, veh, instantly); }
+inline void SET_DRIFT_TYRES(Vehicle veh, BOOL toggle) { if (requireNative(0x5AC79C98C5C17F05)) invoke<Void>(0x5AC79C98C5C17F05, veh, toggle); }
 
 // ---------- vehicle state ----------
 inline void SET_VEHICLE_ENGINE_ON(Vehicle veh, BOOL value, BOOL instantly, BOOL disableAutoStart) { invoke<Void>(0x2497C4717C8B881E, veh, value, instantly, disableAutoStart); }
