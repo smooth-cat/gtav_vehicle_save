@@ -33,6 +33,7 @@ static int s_btnSel = 0;                 // 按钮区：0=保存当前载具 1=�
 static int s_tabSel = 0;                 // Tab 区：0=车辆 1=列表管理
 static int s_selAll = 0, s_offAll = 0;   // 左栏（所有车辆=仓库）
 static int s_selFix = 0, s_offFix = 0;   // 右栏（固定车辆=装备栏）
+static int s_fixDelHover = -1;           // 鼠标悬停的固定行 × 按钮（条目索引，-1=无）
 static int s_selList = 0, s_offList = 0; // 列表管理栏
 static int s_listDeleteConfirm = -1;
 
@@ -147,6 +148,14 @@ static const float kRowH = 0.032f, kHeadH = 0.032f, kFootH = 0.032f;
 static const int kMaxRows = 8;                // 每栏可视行数（内容区固定高度，空槽位占位）
 static const float kColW = (kPanelW - 2 * kPad - kGap) / 2;
 static const float kTabW = 0.12f;
+static const float kFixDelW = 0.024f;         // 固定行右侧 × 按钮（取消固定）
+
+// 固定行 × 按钮矩形（与行同高居中的小方块，贴行右缘）
+static Rect fixDelRect(const Rect& row) {
+    float h = row.h * 0.72f;
+    float w = row.h * 0.72f;
+    return { row.x + row.w - w - row.h * 0.15f, row.y + (row.h - h) / 2, w, h };
+}
 
 // UTF-8 感知的截断（防长名撑爆 Tab/行）
 static std::string utf8Clip(const std::string& s, size_t maxChars) {
@@ -273,6 +282,43 @@ static void openActions(int entryId, bool fromFixed) {
     setPage(Page::Actions);
 }
 
+// ---------- 固定栏快捷操作（左键召唤 / × 取消固定 / Ctrl+↑↓ 排序） ----------
+static void summonEntry(int entryId) {
+    if (s_busy) { toast("正在处理其他操作", 2); return; }
+    s_busy = true;
+    std::string err;
+    bool ok = s_svc->summon(*s_store, entryId, err);
+    s_busy = false;
+    if (ok) {
+        auto* e = s_store->findById(entryId);
+        toast("已召唤：" + (e ? e->name : ""), 1);
+    } else {
+        toast(err.empty() ? "召唤失败" : err, 2);
+    }
+}
+
+static void unpinEntry(int entryId) {
+    if (s_store->unpin(entryId)) {
+        toast("已取消固定", 1);
+        clampCol(s_selFix, s_offFix, fixedCount());
+    } else {
+        toast("该载具不在固定栏", 2);
+    }
+}
+
+// Ctrl+↑/↓：在固定栏内交换槽位，选中跟随条目移动
+static bool ctrlHeld() { return (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0; }
+
+static void moveFixedSel(int d) {
+    MainLayout L;
+    computeMainLayout(L);
+    if (s_selFix < 0 || s_selFix >= (int)L.fixed.size()) return;
+    int id = L.fixed[s_selFix].id;
+    if (!s_store->movePinned(id, d)) return; // 已在顶/底
+    s_selFix += d;
+    clampCol(s_selFix, s_offFix, fixedCount());
+}
+
 // ---------- 操作菜单（EntryActions） ----------
 struct ActionsLayout {
     Rect title, foot;
@@ -302,20 +348,10 @@ static void computeActionsLayout(ActionsLayout& L) {
 
 static void activateAction(const Item& it) {
     switch (it.kind) {
-    case K_SUMMON: {
-        if (s_busy) { toast("正在处理其他操作", 2); break; }
-        s_busy = true;
-        std::string err;
-        bool ok = s_svc->summon(*s_store, s_actionEntry, err);
-        s_busy = false;
-        if (ok) {
-            auto* e = s_store->findById(s_actionEntry);
-            toast("已召唤：" + (e ? e->name : ""), 1);
-        } else {
-            toast(err.empty() ? "召唤失败" : err, 2);
-        }
+    case K_SUMMON:
+        summonEntry(s_actionEntry);
+        setPage(Page::None); // 召唤后自动关闭界面（与固定栏召唤行为一致）
         break;
-    }
     case K_PIN:
         if (s_actionFromFixed) {
             if (s_store->unpin(s_actionEntry)) { toast("已取消固定", 1); setPage(Page::Main); }
@@ -358,7 +394,10 @@ static void activateZone(MainLayout& L) {
         if (s_selAll < (int)L.all.size()) openActions(L.all[s_selAll].id, false);
         break;
     case Zone::ColFix:
-        if (s_selFix < (int)L.fixed.size()) openActions(L.fixed[s_selFix].id, true);
+        if (s_selFix < (int)L.fixed.size()) {
+            summonEntry(L.fixed[s_selFix].id);
+            setPage(Page::None); // 召唤后自动关闭界面（与左键点击行为一致）
+        }
         break;
     case Zone::ColLists:
         if (s_selList < (int)L.lists.size()) {
@@ -418,10 +457,22 @@ static void moveHoriz(int d) {
 static void handleKeyMain(DWORD vk) {
     switch (vk) {
     case VK_TAB:  cycleZone(); break;
-    case VK_UP: case VK_NUMPAD8:   moveSel(-1); break;
-    case VK_DOWN: case VK_NUMPAD2: moveSel(1); break;
+    case VK_UP: case VK_NUMPAD8:
+        if (s_zone == Zone::ColFix && ctrlHeld()) moveFixedSel(-1); else moveSel(-1);
+        break;
+    case VK_DOWN: case VK_NUMPAD2:
+        if (s_zone == Zone::ColFix && ctrlHeld()) moveFixedSel(1); else moveSel(1);
+        break;
     case VK_LEFT: case VK_NUMPAD4:  moveHoriz(-1); break;
     case VK_RIGHT: case VK_NUMPAD6: moveHoriz(1); break;
+    case VK_DELETE: {
+        if (s_zone != Zone::ColFix) break;
+        MainLayout L;
+        computeMainLayout(L);
+        if (s_selFix >= 0 && s_selFix < (int)L.fixed.size())
+            unpinEntry(L.fixed[s_selFix].id);
+        break;
+    }
     case VK_RETURN: case VK_NUMPAD5: {
         MainLayout L;
         computeMainLayout(L);
@@ -614,7 +665,16 @@ static void drawMain(MainLayout& L) {
                 drawCell(r, sel ? (s_zone == Zone::ColFix ? CellState::SelFocused : CellState::SelDim)
                                 : CellState::Normal);
                 Item& it = L.fixed[idx];
-                drawTextIn(r, it.text + (it.sub.empty() ? "" : "  " + it.sub), 0.30f, 235, 235, 235);
+                // 文字区收窄给 × 按钮让位
+                Rect textR = { r.x, r.y, r.w - kFixDelW - 0.008f, r.h };
+                drawTextIn(textR, it.text + (it.sub.empty() ? "" : "  " + it.sub), 0.30f, 235, 235, 235);
+                // × = 取消固定（悬停高亮红）
+                Rect del = fixDelRect(r);
+                bool hov = s_fixDelHover == idx;
+                if (hov)
+                    nat::DRAW_RECT(del.x + del.w / 2, del.y + del.h / 2, del.w, del.h,
+                        170, 45, 45, 235, FALSE);
+                drawTextIn(del, "×", 0.30f, hov ? 255 : 195, hov ? 90 : 195, hov ? 80 : 195, true);
             }
         }
     } else {
@@ -638,7 +698,7 @@ static void drawMain(MainLayout& L) {
     // 页脚提示
     nat::DRAW_RECT(L.foot.x + L.foot.w / 2, L.foot.y + L.foot.h / 2, L.foot.w, L.foot.h, 18, 18, 18, 225, FALSE);
     const char* hint = s_tab == Tab::Vehicles
-        ? "Tab=切区域 ↑↓=选行 →=右栏 Enter=操作 右键=关闭"
+        ? "Tab=切区域 ↑↓=选行 Ctrl+↑↓=固定栏排序 左键=召唤 ×=取消固定 右键=关闭"
         : "Tab=切区域 Enter=切换列表 R=重命名 D×2=删除 右键=关闭";
     drawTextIn(L.foot, hint, 0.24f, 180, 180, 180, true);
 
@@ -680,6 +740,7 @@ static void updateMouseMain(MainLayout& L) {
 
     bool overElement = false;
     bool overAll = false, overFix = false, overList = false;
+    s_fixDelHover = -1;
 
     for (int i = 0; i < 2; i++)
         if (inRect(L.btn[i], mx, my)) { s_zone = Zone::Buttons; s_btnSel = i; overElement = true; }
@@ -697,6 +758,8 @@ static void updateMouseMain(MainLayout& L) {
         int idx = s_offFix + (int)((my - L.colFix.y) / kRowH);
         if (idx >= (int)L.fixed.size()) idx = (int)L.fixed.size() - 1;
         if (s_zone != Zone::ColFix || s_selFix != idx) { s_zone = Zone::ColFix; s_selFix = idx; }
+        Rect row = { L.colFix.x, L.colFix.y + (idx - s_offFix) * kRowH, kColW, kRowH };
+        if (inRect(fixDelRect(row), mx, my)) s_fixDelHover = idx;
     }
     if (s_tab == Tab::Lists && inRect(L.listRows, mx, my) && !L.lists.empty()) {
         overElement = overList = true;
@@ -722,7 +785,21 @@ static void updateMouseMain(MainLayout& L) {
     }
 
     // 左键 = 激活悬停元素（面板外/无元素处忽略）
+    // 固定栏分流：× 按钮 = 取消固定，行主体 = 直接召唤
     if (nat::IS_DISABLED_CONTROL_JUST_PRESSED(0, 237)) {
+        if (s_fixDelHover >= 0) {
+            int id = L.fixed[s_fixDelHover].id;
+            s_fixDelHover = -1;
+            unpinEntry(id);
+            return;
+        }
+        if (overFix) {
+            int id = L.fixed[s_selFix].id;
+            s_fixDelHover = -1;
+            summonEntry(id);
+            setPage(Page::None); // 左键召唤后自动关闭界面（× 取消固定不关闭）
+            return;
+        }
         if (overElement) activateZone(L);
         return;
     }
@@ -765,7 +842,17 @@ void menu::tick() {
     while (g_keys.pop(vk)) {
         if (s_kb != Kb::None) continue; // 键盘模态期间忽略
         if (vk == VK_F6) {
-            setPage(s_page == Page::None ? Page::Main : Page::None);
+            if (s_page == Page::None) {
+                setPage(Page::Main);
+                // 打开界面时固定栏有数据 → 焦点直接落在固定栏第一项
+                if (fixedCount() > 0) {
+                    s_zone = Zone::ColFix;
+                    s_selFix = 0;
+                    clampCol(s_selFix, s_offFix, fixedCount());
+                }
+            } else {
+                setPage(Page::None);
+            }
             vlog::line("menu %s", s_page == Page::None ? "closed" : "open");
             continue;
         }

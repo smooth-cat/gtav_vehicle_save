@@ -298,6 +298,20 @@ bool VehicleStore::unpin(int id) {
     return false;
 }
 
+bool VehicleStore::movePinned(int id, int delta) {
+    if (delta == 0) return false;
+    for (auto it = m_pinned.begin(); it != m_pinned.end(); ++it) {
+        if (*it != id) continue;
+        int idx = (int)(it - m_pinned.begin());
+        int dst = idx + delta;
+        if (dst < 0 || dst >= (int)m_pinned.size()) return false; // 已在顶/底
+        std::swap(m_pinned[idx], m_pinned[dst]);
+        flushActive();
+        return true;
+    }
+    return false;
+}
+
 bool VehicleStore::renameById(int id, const std::string& name) {
     for (auto& e : m_entries) if (e.id == id) {
         // 保留原条目做序号判定（自己除外）

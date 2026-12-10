@@ -39,6 +39,7 @@ public:
     bool isPinned(int id) const;
     bool pin(int id);    // 追加到固定栏末尾（不存在或已固定返回 false）
     bool unpin(int id);  // 移出固定栏（只移出，不删条目；未固定返回 false）
+    bool movePinned(int id, int delta); // 在固定栏内上移/下移（delta=-1 上移、+1 下移；与相邻槽位交换）
 
     // 列表管理
     const std::vector<ListMeta>& lists() const { return m_lists; }
