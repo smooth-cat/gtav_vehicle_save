@@ -442,7 +442,11 @@ bool VehicleService::summon(VehicleStore& store, int entryId, std::string& err) 
         if (++tries > 200) { err = "载具模型加载失败"; vlog::line("summon: model load timeout"); nat::SET_MODEL_AS_NO_LONGER_NEEDED(model); vlog::setVerbose(false); return false; }
     }
 
-    // 落点：玩家面前，逐级退让
+    // 落点：8 方向 × 5 距离搜索 + 合理性校验 + 兜底链
+    // 背景（2026-12-11 Vespucci 海滩码头/摩天轮停车场实测）：原"正前方 4 点"在该区域
+    // 与朝向无关地全部失败 → 根因候选为 GET_INTERIOR_AT_COORDS 室内误判 /
+    // GET_GROUND_Z 碰撞未加载或水面探测失败；改为多方向搜索，候选点逐点打点便于定位，
+    // 并新增兜底链保证陆载基本不报"没有合适空地"
     Ped ped = currentPlayerPed();
     if (!ped) { err = "玩家不可用"; vlog::setVerbose(false); return false; }
     Vector3 pp = nat::GET_ENTITY_COORDS(ped, FALSE);
@@ -455,31 +459,87 @@ bool VehicleService::summon(VehicleStore& store, int entryId, std::string& err) 
     int cls = entry->snap.vehicleClass;
     float base = spawnRadiusForClass(cls, sizeX, sizeY);
 
-    const float dists[4] = { base, base + 2.0f, base + 5.0f, base + 9.0f };
+    // 相对玩家朝向的搜索方向（度）：正前 → ±45 → ±90 → ±135 → 正后
+    static const float kDirDeg[8] = { 0.0f, 45.0f, -45.0f, 90.0f, -90.0f, 135.0f, -135.0f, 180.0f };
+    static const float kDistExtra[5] = { 0.0f, 2.0f, 5.0f, 9.0f, 15.0f };
+
     Vector3 spot{}; bool found = false;
-    for (float d : dists) {
-        float x = pp.x + fwd.x * d;
-        float y = pp.y + fwd.y * d;
-        if (isClassBoat(cls)) {
-            float wh = 0.0f;
-            if (nat::GET_WATER_HEIGHT(x, y, pp.z, &wh)) {
-                spot.x = x; spot.y = y; spot.z = wh + 0.5f;
-                found = true;
-                break;
-            }
-        } else {
-            float gz = 0.0f;
-            if (nat::GET_GROUND_Z_FOR_3D_COORD(x, y, pp.z + 2.0f, &gz, FALSE)) {
-                if (nat::GET_INTERIOR_AT_COORDS(x, y, gz) == 0) { // 拒绝室内
-                    spot.x = x; spot.y = y; spot.z = gz;
+    for (float dirDeg : kDirDeg) {
+        float rad = dirDeg * 0.017453292519943295f; // deg→rad
+        float dx = fwd.x * cosf(rad) - fwd.y * sinf(rad); // 前向绕 z 轴旋转
+        float dy = fwd.x * sinf(rad) + fwd.y * cosf(rad);
+        for (float extra : kDistExtra) {
+            float d = base + extra;
+            float x = pp.x + dx * d;
+            float y = pp.y + dy * d;
+            if (isClassBoat(cls)) {
+                float wh = 0.0f;
+                if (nat::GET_WATER_HEIGHT(x, y, pp.z, &wh)) {
+                    spot.x = x; spot.y = y; spot.z = wh + 0.5f;
                     found = true;
                     break;
                 }
+            } else {
+                float gz = 0.0f;
+                bool ok = nat::GET_GROUND_Z_FOR_3D_COORD(x, y, pp.z + 2.0f, &gz, FALSE);
+                if (!ok) { // 坡地/结构时从更高处再探一次
+                    ok = nat::GET_GROUND_Z_FOR_3D_COORD(x, y, pp.z + 6.0f, &gz, FALSE);
+                }
+                if (!ok) {
+                    vlog::line("summon [5/8] ground probe failed (%.1f,%.1f) dir=%.0f d=%.1f",
+                        x, y, dirDeg, d);
+                    continue;
+                }
+                // 合理性校验：拒悬崖/海底（远低于玩家）等异常落差
+                if (gz < pp.z - 5.0f || gz > pp.z + 3.0f) {
+                    vlog::line("summon [5/8] gz %.2f out of range (player %.2f) skip (%.1f,%.1f)",
+                        gz, pp.z, x, y);
+                    continue;
+                }
+                // 非船：水面高于地面 = 会淹车，拒绝
+                float wh = 0.0f;
+                if (nat::GET_WATER_HEIGHT(x, y, gz, &wh) && wh > gz) {
+                    vlog::line("summon [5/8] water %.2f above ground %.2f skip (%.1f,%.1f)",
+                        wh, gz, x, y);
+                    continue;
+                }
+                // 室内过滤已移除（2026-12-12 实测：Vespucci 海滩/码头整片室外区域被
+                // interior 代理覆盖（返回 113410/104194），导致停车场所有落点被误毙、
+                // 只能走兜底链且落点不在面前）。探地成功 + 落差合理 + 水面检查
+                // 已足够保证落点 sane；玩家在室内时车就近生成属合理行为。
+                spot.x = x; spot.y = y; spot.z = gz;
+                found = true;
+                break;
             }
         }
+        if (found) break;
+    }
+
+    // 兜底链（仅陆载；候选全失败时仍尽量召得回）
+    if (!found && !isClassBoat(cls)) {
+        Vector3 safe{};
+        if (nat::GET_SAFE_COORD_FOR_PED(pp.x, pp.y, pp.z + 1.0f, FALSE, &safe, 0)) {
+            spot = safe; found = true;
+            vlog::line("summon [5/8] fallback safe_coord=(%.1f,%.1f,%.1f)", spot.x, spot.y, spot.z);
+        }
+    }
+    if (!found && !isClassBoat(cls)) {
+        Vector3 node{}; float nodeHeading = 0.0f;
+        if (nat::GET_CLOSEST_VEHICLE_NODE_WITH_HEADING(pp.x, pp.y, pp.z, &node, &nodeHeading, 1, 3.0f, 0.0f)) {
+            spot = node; found = true;
+            vlog::line("summon [5/8] fallback road node=(%.1f,%.1f,%.1f)", spot.x, spot.y, spot.z);
+        }
+    }
+    if (!found && !isClassBoat(cls)) {
+        // 最终兜底：玩家前方 4m、玩家脚下高度（玩家站位必是有效地面）
+        spot.x = pp.x + fwd.x * 4.0f;
+        spot.y = pp.y + fwd.y * 4.0f;
+        spot.z = pp.z;
+        found = true;
+        vlog::line("summon [5/8] last resort spot=(%.1f,%.1f,%.1f)", spot.x, spot.y, spot.z);
     }
     if (!found) {
-        err = isClassBoat(cls) ? "召唤失败：附近没有水面" : "召唤失败：附近没有合适空地";
+        err = "召唤失败：附近没有水面";
         vlog::line("summon: no spot found");
         nat::SET_MODEL_AS_NO_LONGER_NEEDED(model);
         vlog::setVerbose(false);

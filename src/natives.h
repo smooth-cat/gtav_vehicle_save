@@ -220,6 +220,16 @@ inline BOOL GET_GROUND_Z_FOR_3D_COORD(float x, float y, float z, float* groundZ,
 inline BOOL GET_WATER_HEIGHT(float x, float y, float z, float* height) { return invoke<BOOL>(0xF6829842C06AE524, x, y, z, height); }
 inline Interior GET_INTERIOR_AT_COORDS(float x, float y, float z) { return invoke<Interior>(0xB0F7F8663821D9C3, x, y, z); }
 inline void GET_MODEL_DIMENSIONS(Hash model, Vector3* minimum, Vector3* maximum) { invoke<Void>(0x03E8D3D5F549087A, model, minimum, maximum); }
+// 兜底落点：玩家附近"安全可站立点"（PATH 域，onlyOnPavement=只找人行道）
+inline BOOL GET_SAFE_COORD_FOR_PED(float x, float y, float z, BOOL onlyOnPavement, Vector3* outPosition, int flags) {
+    if (!requireNative(0xB61C8E878A4199CA)) return FALSE;
+    return invoke<BOOL>(0xB61C8E878A4199CA, x, y, z, onlyOnPavement, outPosition, flags);
+}
+// 兜底落点：最近路节点（nodeType=1 车行道；常用参数 (1, 3.0, 0)）
+inline BOOL GET_CLOSEST_VEHICLE_NODE_WITH_HEADING(float x, float y, float z, Vector3* outPosition, float* outHeading, int nodeType, float p6, float p7) {
+    if (!requireNative(0xFF071FB798B803B0)) return FALSE;
+    return invoke<BOOL>(0xFF071FB798B803B0, x, y, z, outPosition, outHeading, nodeType, p6, p7);
+}
 
 // ---------- decorator ----------
 inline void DECOR_REGISTER(const char* name, int type) { invoke<Void>(0x9FD90732F56403CE, name, type); }

@@ -163,9 +163,15 @@ identify(veh):
       └─ 未命中 → findAndRemoveOld()（见下）
 [3/8] REQUEST_MODEL → WAIT(0) 循环等加载，200 帧(~3s) 超时报"载具模型加载失败"
 [4/8] 玩家坐标 + 前向向量
-[5/8] 落点：半径 = spawnRadiusForClass(类别, 车模尺寸) 起，+2/+5/+9 逐级退让；
-      船→GET_WATER_HEIGHT，其他→GET_GROUND_Z_FOR_3D_COORD + GET_INTERIOR_AT_COORDS==0（拒室内）
-      全失败 → 提示（船=无水面 / 其他=无合适空地）
+[5/8] 落点：8 方向（前/±45/±90/±135/后）× 5 距离（base/+2/+5/+9/+15）搜索；
+      非船每点要求 GET_GROUND_Z（失败从 z+6 重探）+ 合理性校验
+      （gz ∈ 玩家z-5..+3，拒悬崖/海底；水面高于 gz 拒淹车）。
+      室内过滤已移除（2026-12-12 实测：Vespucci 海滩/码头整片室外被 interior
+      代理覆盖，GET_INTERIOR_AT_COORDS 恒非 0，误毙全部落点；探地+落差+水面
+      校验已足够，玩家在室内时车就近生成属合理行为）；
+      候选全失败走兜底链（仅陆载）：GET_SAFE_COORD_FOR_PED →
+      GET_CLOSEST_VEHICLE_NODE_WITH_HEADING(1,3.0,0) → 玩家前方 4m 玩家脚下高度
+      （船仍保留"附近没有水面"语义）
 [6/8] CREATE_VEHICLE(model,x,y,z,heading,F,F,F) → SET_ENTITY_AS_MISSION_ENTITY(T,T)
       → 非船 SET_VEHICLE_ON_GROUND_PROPERLY
       heading = spawnHeadingForClass(cls, atan2f(dx,dy)·57.296)：
