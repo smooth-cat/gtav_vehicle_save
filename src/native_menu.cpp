@@ -9,6 +9,7 @@
 
 #include <string>
 #include <vector>
+#include <cstdio>
 #include <cmath>
 #include <algorithm>
 
@@ -53,6 +54,28 @@ bool menu::isOpen() { return s_page != Page::None; }
 // ---------- toast ----------
 static void toast(const std::string& text, int kind) {
     showToast(text, kind);
+}
+
+// ---------- F8 加钱（单机现金是 stat，按玩家模型选 SP0/1/2_TOTAL_CASH） ----------
+// 主角模型哈希（ScriptHookV.NET PedHash 校验）：Michael/Franklin/Trevor
+static constexpr Hash kPedMichael = 0x0D7114C9, kPedFranklin = 0x9B22DBAF, kPedTrevor = 0x9B810FA2;
+
+static void hotkeyAddMoney(int amount) {
+    Ped ped = nat::GET_PLAYER_PED(nat::PLAYER_ID());
+    Hash model = nat::GET_ENTITY_MODEL(ped);
+    const char* statName = "SP0_TOTAL_CASH";
+    if (model == kPedFranklin) statName = "SP1_TOTAL_CASH";
+    else if (model == kPedTrevor) statName = "SP2_TOTAL_CASH";
+    else vlog::line("hotkeyAddMoney: unknown player model 0x%08x, fallback SP0", (unsigned)model);
+
+    Hash stat = nat::GET_HASH_KEY(statName);
+    int cur = 0;
+    if (!nat::STAT_GET_INT(stat, &cur, -1)) { toast("加钱失败：STAT_GET_INT 不可用", 2); return; }
+    if (!nat::STAT_SET_INT(stat, cur + amount, TRUE)) { toast("加钱失败：STAT_SET_INT 不可用", 2); return; }
+    vlog::line("hotkeyAddMoney: %s +%d (%d -> %d)", statName, amount, cur, cur + amount);
+    char buf[96];
+    snprintf(buf, sizeof(buf), "已加 $%d（余额 $%d）", amount, cur + amount);
+    toast(buf, 1);
 }
 
 // ---------- 屏幕键盘 ----------
@@ -857,6 +880,7 @@ void menu::tick() {
             continue;
         }
         if (vk == VK_F7) { startSaveFlow(); continue; }
+        if (vk == VK_F8) { hotkeyAddMoney(50000); continue; }
         if (s_page == Page::Main) handleKeyMain(vk);
         else if (s_page == Page::Actions) handleKeyActions(vk);
     }

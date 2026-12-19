@@ -17,8 +17,11 @@ static void KeyboardHandlerProc(DWORD key, WORD repeats, BYTE scanCode, BOOL isE
     BOOL isWithAlt, BOOL wasKeyDown, BOOL isKeyUp) {
     if (isKeyUp || wasKeyDown) return; // 只处理按下沿
     g_keys.push(key);
-    if (key == VK_F6 || key == VK_F7)
-        vlog::line("hotkey %s", key == VK_F6 ? "F6" : "F7");
+    if (key == VK_F6 || key == VK_F7 || key == VK_F8) {
+        const char* names[3] = { "F6", "F7", "F8" };
+        int idx = key == VK_F6 ? 0 : key == VK_F7 ? 1 : 2;
+        vlog::line("hotkey %s", names[idx]);
+    }
 }
 
 BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID /*reserved*/) {

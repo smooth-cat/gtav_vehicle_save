@@ -273,6 +273,17 @@ inline int UPDATE_ONSCREEN_KEYBOARD() { return invoke<int>(0x0CF2B696BBF945AE); 
 inline const char* GET_ONSCREEN_KEYBOARD_RESULT() { return invoke<const char*>(0x8362B09B91893647); }
 inline void CANCEL_ONSCREEN_KEYBOARD() { invoke<Void>(0x58A39BE597CE99CD); }
 
+// ---------- money（单机加钱：现金是 stat，SP0/1/2_TOTAL_CASH = Michael/Franklin/Trevor） ----------
+inline Hash GET_HASH_KEY(const char* name) { return invoke<Hash>(0xD24D37CC275948CC, name); }
+inline BOOL STAT_GET_INT(Hash statHash, int* outValue, int p2) {
+    if (!requireNative(0x767FBC2AC802EF3D)) { *outValue = 0; return FALSE; }
+    return invoke<BOOL>(0x767FBC2AC802EF3D, statHash, outValue, p2);
+}
+inline BOOL STAT_SET_INT(Hash statHash, int value, BOOL save) {
+    if (!requireNative(0xB3271D7AB655B441)) return FALSE;
+    return invoke<BOOL>(0xB3271D7AB655B441, statHash, value, save);
+}
+
 // ---------- misc guards ----------
 inline BOOL GET_IS_LOADING_SCREEN_ACTIVE() { return invoke<BOOL>(0x10D0A8F259E93EC9); }
 inline BOOL NETWORK_IS_SESSION_STARTED() { return invoke<BOOL>(0x9DE624D2FC4B603F); }

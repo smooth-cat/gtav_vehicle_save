@@ -264,7 +264,21 @@ identify(veh):
 `vsave.log`：追加模式，每条带毫秒时间戳并 flush。覆盖：dll attach/detach、SHV 导出探测、脚本启动、存储加载摘要、按键、每条命令、保存 capture 7 组、召唤 8 步（verbose）、findOld、toast、native 缺失告警。
 `vlog::setVerbose` 在保存/召唤流程临时打开，避免 1Hz 同步刷屏。
 
-## 10. 实测踩坑记录（重要，防止回归）
+## 10. F8 单机加钱热键（2026-12-20）
+
+- 功能：任意时刻按 F8 给当前角色加 $50,000（菜单开/关均生效；线上模式主循环停摆不会触发）
+- 原理：单机没有"加钱" native，玩家现金是 stat（`SP0/SP1/SP2_TOTAL_CASH` = Michael/Franklin/Trevor）。
+  `hotkeyAddMoney()`（native_menu.cpp，与 F7 同一按键消费点）按玩家 ped 模型哈希选 stat
+  （0x0D7114C9 / 0x9B22DBAF / 0x9B810FA2，ScriptHookV.NET PedHash 校验；未知模型兜底 SP0 并记日志）
+  → `GET_HASH_KEY` 算 stat 哈希 → `STAT_GET_INT` 读余额 → `STAT_SET_INT(余额+50000, save=TRUE)` 写回，立即随存档持久
+- natives.h 新增：`GET_HASH_KEY`(0xD24D37CC275948CC) / `STAT_GET_INT`(0x767FBC2AC802EF3D) /
+  `STAT_SET_INT`(0xB3271D7AB655B441)；STAT_* 带 `requireNative()` 兜底（缺失 → toast "加钱失败" + 日志，不崩）
+- 反馈：成功 toast "已加 $50,000（余额 $X）"，成功/失败均记 vsave.log
+- 实测：Enhanced，2026-12-20 验证通过（toast 显示新余额，现金随存档持久）
+- 稳定性说明：`STAT_SET_INT` 无纯增量接口，必须先读后写；stat 名硬编码字符串、stat 哈希运行时计算，
+  主角模型哈希是游戏内容固定 joaat 值（与版本/机器无关）；native 哈希的跨版本/跨机可用性由 SHV 运行时翻译保障（同全 mod 现有 natives）
+
+## 11. 实测踩坑记录（重要，防止回归）
 
 1. `DELETE_VEHICLE/DELETE_ENTITY/DELETE_PED` 必须**传指针**（in/out，句柄被清零）——按值传参 = native 解引用垃圾地址 = 崩溃（曾因此旧车删不掉）
 2. `GET_VEHICLE_EXTRA_COLOUR_5/_6` 是 `(veh, int* color)` 输出参数——曾按返回值误用导致游戏崩溃
@@ -279,7 +293,7 @@ identify(veh):
 11. **布局函数必须幂等**（M5 实测踩坑）：`computeMainLayout`/`computeActionsLayout` 同帧会被调用两次（鼠标命中→绘制前重算），函数内 append 前必须先 `clear()`——否则列表条目翻倍，且 Actions 的固定 `rows[5]` 数组会越界
 12. **font 7 文本度量标定**（M5）：字形高 ≈ 0.067×scale（由标题栏 0.038/scale0.36/偏移-0.012 恰好居中反推）；CJK 字宽 ≈ 0.05×scale、ASCII ≈ 0.024×scale（标题"车辆保存器"5 字 @scale0.36 实测 0.09 屏宽）。所有格内文字用 `drawTextIn` 垂直居中，手写偏移必偏
 
-## 11. 已知问题与后续方向（对齐 mvp.md）
+## 12. 已知问题与后续方向（对齐 mvp.md）
 
 **M3 已决定放弃（2026-12-10）**，三项不再实施：
 1. 自定义 RGB 车漆——故事模式改车王无 RGB 自选盘，该状态不可自然产生；natives 调研留存（`GET_IS_VEHICLE_*_COLOUR_CUSTOM` + `GET/SET/CLEAR_VEHICLE_CUSTOM_*_COLOUR`），将来若需要可按此实现
